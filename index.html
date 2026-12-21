@@ -483,6 +483,22 @@ body.live:not(.focus) .howto #resetBtn{display:none}
       </div>
     </div>
 
+    <div id="soCard" class="card pad livecard socard">
+      <div class="row between wrapx">
+        <div style="min-width:0;flex:1 1 260px">
+          <span class="chip chip-solid">New &middot; Play alone</span>
+          <h2 class="h2" style="margin-top:8px">Quick play</h2>
+          <p class="sub">No teams and no room needed. Pick a game and start. Every point you earn is added to the global ranking.</p>
+        </div>
+        <span id="soRank" class="chip">Not on the leaderboard yet</span>
+      </div>
+      <div id="soNickRow" class="row wrapx mt16">
+        <input id="soNick" class="input" type="text" maxlength="20" placeholder="Nickname for the leaderboard (optional)" autocomplete="off" spellcheck="false" style="flex:1 1 220px;min-width:0">
+      </div>
+      <div id="soGames" class="gpick" style="margin:16px 0 0"></div>
+      <p id="soNote" class="small muted mt12"></p>
+    </div>
+
     <div id="liveCard" class="card pad livecard">
       <div class="row between wrapx">
         <div>
@@ -693,7 +709,7 @@ body.live:not(.focus) .howto #resetBtn{display:none}
         <aside class="card side">
           <div id="meCard" class="me"></div>
           <div>
-            <div class="row between mb8"><h3 class="h3">Live standings</h3><span class="small muted" style="font-weight:800">All games combined</span></div>
+            <div class="row between mb8"><h3 id="standH" class="h3">Live standings</h3><span id="standSub" class="small muted" style="font-weight:800">All games combined</span></div>
             <div id="standList" class="stand"></div>
           </div>
           <div class="note"><b>Chapter 1 key idea</b><span id="noteText"></span></div>
@@ -1402,7 +1418,7 @@ const GKEYS = ['runner', 'maze', 'defender', 'tower', 'xray', 'clash'];
 const TEAM_COLORS = ['#EA580C', '#0284C7', '#16A34A', '#E11D48', '#7C3AED', '#D97706', '#0D9488', '#4F46E5'];
 const GAMES = {};
 const S = {
-  teams: [], minutes: 10, turnLen: 90, focus: true, live: null, view: 'lobby', game: 'runner', round: 'idle', count: 0,
+  teams: [], minutes: 10, turnLen: 90, focus: true, live: null, solo: null, view: 'lobby', game: 'runner', round: 'idle', count: 0,
   match: { active: false, turnIdx: 0, turnLeft: 0, turnNo: 0, pendingEnd: null, ended: false, turnStartPts: 0 },
   R: { points: 0, right: 0, wrong: 0 }
 };
@@ -1417,9 +1433,10 @@ const KEY = 'kin2-bone-lab-arcade-v2';
 let saveTimer = 0;
 function save() {
   if (S.live) { liveDirty(); return; }
+  if (S.solo) return;                                       // a solo session is never saved: the team list and match kept aside stay as they were saved
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    if (S.live) return;
+    if (S.live || S.solo) return;
     try {
       localStorage.setItem(KEY, JSON.stringify({ teams: S.teams, minutes: S.minutes, turnLen: S.turnLen, game: S.game, match: S.match, sound: Sound.on, t: Date.now() }));
     } catch (e) { }
@@ -1456,12 +1473,14 @@ function clearToast() { clearTimeout(toastTimer); $('#toastBox').innerHTML = '';
 
 function renderTeamBar() {
   if (S.live) return liveTeamBar();
+  if (S.solo) return soloTeamBar();
   $('#tchips').innerHTML = S.teams.map((t, i) => `<div class="tchip ${i === S.match.turnIdx ? 'on' : ''} ${t.bank <= 0.5 ? 'out' : ''}">
     <span class="tdot" style="background:${TEAM_COLORS[t.ci]};${i === S.match.turnIdx ? 'box-shadow:0 0 0 2px #fff' : ''}"></span><span class="nm">${esc(t.name)}</span>
     <span class="sc tnum">${total(t)}</span><span class="tm tnum" data-bank="${i}">${fmt(t.bank)}</span></div>`).join('');
 }
 function renderSide() {
   if (S.live) return liveSide();
+  if (S.solo) return soloSide();
   const t = T(); if (!t) return;
   const acc = t.answered ? Math.round(100 * t.correct / t.answered) : 0, m = streakMult(t.streak);
   $('#meCard').innerHTML = `<div class="nm"><span class="tdot" style="background:${TEAM_COLORS[t.ci]}"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.name)}</span><span class="chip chip-solid" style="margin-left:auto">On turn</span></div>
@@ -1476,6 +1495,7 @@ function renderSide() {
 function refreshHUD() { if (S.view !== 'arena' || !T()) return; renderTeamBar(); renderSide(); }
 function refreshClocks() {
   if (S.live) return liveClocks();
+  if (S.solo) { setText('#fTurn', 'Free play'); return; }
   const sum = S.teams.reduce((a, t) => a + t.bank, 0);
   setText('#clockTotal', fmt(sum)); $('#clockBox').classList.toggle('low', sum <= 30 && S.match.active);
   $$('[data-bank]').forEach(e => { const t = S.teams[+e.dataset.bank]; if (t) setText_(e, fmt(t.bank)); });
@@ -1631,7 +1651,7 @@ function setPauseLabel() {
 }
 function loadGame(key, auto = false) {
   const g = GAMES[key]; if (!g) return;
-  S.game = key; S.round = 'ready'; S.R = { points: 0, right: 0, wrong: 0 }; FX.reset(); clearToast(); keysDown.clear(); Slow.t = 0; syncFocus();
+  S.game = key; S.round = 'ready'; S.R = { points: 0, right: 0, wrong: 0 }; if (S.solo && T()) T().hints = Math.max(T().hints, 3); FX.reset(); clearToast(); keysDown.clear(); Slow.t = 0; syncFocus();
   resize(true); g.init();
   $$('#gameTabs .tab').forEach(b => b.classList.toggle('on', b.dataset.g === key));
   setText('#howTitle', `Game ${GKEYS.indexOf(key) + 1}: ${g.name}`); setText('#howText', g.how); setText('#noteText', g.note);
@@ -1661,7 +1681,7 @@ function endRound(title, text, good = false) {
     btns: [
       { label: 'Play again', fn: () => loadGame(S.game, true) },
       { label: 'Next game', cls: 'btn-soft', fn: () => loadGame(GKEYS[(GKEYS.indexOf(S.game) + 1) % GKEYS.length], !!T().played[GKEYS[(GKEYS.indexOf(S.game) + 1) % GKEYS.length]]) },
-      S.live ? { label: 'Leaderboard', cls: 'btn-ghost', fn: liveOpenBoard } : { label: 'End my turn', cls: 'btn-ghost', fn: () => endTurn('manual') }
+      S.live ? { label: 'Leaderboard', cls: 'btn-ghost', fn: liveOpenBoard } : S.solo ? { label: 'Finish session', cls: 'btn-ghost', fn: () => finishMatch('Solo session complete.') } : { label: 'End my turn', cls: 'btn-ghost', fn: () => endTurn('manual') }
     ]
   });
   save();
@@ -1699,7 +1719,7 @@ function beginTurn(key) {
   loadGame(key, !!t.played[key]);
 }
 function endTurn(reason) {
-  if (!S.match.active) return;
+  if (!S.match.active || S.solo) return;
   if (Qm.active) { S.match.pendingEnd = reason; return; }
   if (S.round === 'idle') return;
   S.match.pendingEnd = null; S.round = 'idle'; Slow.t = 0; hideOverlay(); keysDown.clear(); clearToast(); setPauseLabel();
@@ -1711,7 +1731,7 @@ function endTurn(reason) {
   S.match.turnIdx = found; S.match.turnNo++; refreshHUD(); refreshClocks(); showHandover(prev); save();
 }
 function tickClock(dt) {
-  if (S.live) return;
+  if (S.live || S.solo) return;
   if (!S.match.active || S.view !== 'arena') return;
   const live = (S.round === 'running' && !Qm.active) || (Qm.active && Qm.active.phase === 'answering' && S.round !== 'paused');
   if (!live) return;
@@ -1733,7 +1753,7 @@ function startMatch(game) {
 function enterArena() {
   S.view = 'arena'; $('#lobbyView').classList.add('hidden'); $('#arenaView').classList.remove('hidden');
   $('#clockBox').classList.remove('hidden'); $('#standingsBtn').classList.remove('hidden');
-  buildTabs(); refreshHUD(); refreshClocks(); syncFocus(); setTimeout(resize, 0); gbTick();
+  buildTabs(); refreshHUD(); refreshClocks(); syncFocus(); setTimeout(resize, 0); gbTick(); soloUI();
 }
 function goLobby() {
   if (S.round === 'running' || S.round === 'count') pauseRound();
@@ -1743,12 +1763,13 @@ function goLobby() {
 }
 function resumeMatch() { if (!S.match.active) return; fsDeclined = false; enterArena(); if (S.focus) enterFS(); if (S.round === 'idle') showHandover(null); }
 function finishMatch(reason) {
+  if (S.solo) { soloFinish(reason); return; }
   S.match.active = false; S.match.ended = true; S.round = 'idle'; Slow.t = 0; exitFS(); hideOverlay(); $('#hoModal').classList.add('hidden'); $('#qModal').classList.add('hidden'); Qm.active = null;
   clearToast(); setPauseLabel(); clearSave(); syncFocus(); Sound.play('win'); showStandings(true, reason);
 }
-$('#endTurnBtn').addEventListener('click', () => { if (S.round !== 'idle') confirmBox('End your turn?', 'Your remaining time stays in your time bank and the next team takes over.', 'End turn', () => endTurn('manual')); });
-$('#menuBtn').addEventListener('click', () => { if (S.live) liveLeave(); else goLobby(); });
-$('#endMatchBtn').addEventListener('click', () => S.live ? liveHostEnd() : confirmBox('End the whole match now?', 'The final podium will be shown with the points collected so far.', 'End match', () => finishMatch('The match was ended early.')));
+$('#endTurnBtn').addEventListener('click', () => { if (S.solo) { confirmBox('Finish this solo session?', 'Your points are already counted in the global ranking.', 'Finish', () => finishMatch('Solo session complete.')); return; } if (S.round !== 'idle') confirmBox('End your turn?', 'Your remaining time stays in your time bank and the next team takes over.', 'End turn', () => endTurn('manual')); });
+$('#menuBtn').addEventListener('click', () => { if (S.live) liveLeave(); else if (S.solo) soloLeave(); else goLobby(); });
+$('#endMatchBtn').addEventListener('click', () => S.live ? liveHostEnd() : S.solo ? confirmBox('Finish this solo session?', 'Your points are already counted in the global ranking.', 'Finish', () => finishMatch('Solo session complete.')) : confirmBox('End the whole match now?', 'The final podium will be shown with the points collected so far.', 'End match', () => finishMatch('The match was ended early.')));
 $('#standingsBtn').addEventListener('click', () => { if (S.live) { liveOpenBoard(); return; } if (S.match.active && S.round === 'running') pauseRound(); showStandings(false); });
 
 /* -------------------------------------------------------------- confirm */
@@ -1908,7 +1929,7 @@ function renderPills() {
   $$('#durPills .pill').forEach(p => p.classList.toggle('on', +p.dataset.min === S.minutes));
   $$('#turnPills .pill').forEach(p => p.classList.toggle('on', +p.dataset.turn === S.turnLen));
 }
-function renderLobby() { renderRoster(); renderTimeSplit(); renderResume(); renderPills(); pgRender(); }
+function renderLobby() { renderRoster(); renderTimeSplit(); renderResume(); renderPills(); soRender(); pgRender(); }
 function buildGameCards() {
   $('#gamesGrid').innerHTML = GKEYS.map((k, i) => { const g = GAMES[k]; return `<div class="card gcard"><div>
     <div class="row between"><span class="chip">Game ${i + 1} · ${esc(g.tag)}</span><div class="gicon">${g.icon}</div></div>
@@ -1950,10 +1971,11 @@ function reviewData() {
 }
 function showStandings(final, reason) {
   const r = [...S.teams].sort((a, b) => total(b) - total(a));
-  setText('#endTitle', final ? 'Final Championship Podium' : 'Live Standings');
-  setText('#endBadge', final ? 'Kinesiology 2 · Final result' : 'Kinesiology 2 · Match in progress');
+  const solo = !!S.solo;
+  setText('#endTitle', final ? (solo ? 'Your solo result' : 'Final Championship Podium') : 'Live Standings');
+  setText('#endBadge', final ? (solo ? 'Kinesiology 2 · Solo play' : 'Kinesiology 2 · Final result') : 'Kinesiology 2 · Match in progress');
   setText('#endSub', final ? (reason || 'The match is over.') : 'Points from all six Bone Lab games so far.');
-  const meta = [{ t: '1st place · Apex Bone Architect', c: 'p1', bg: C.o600 }, { t: '2nd place · Cortical Specialist', c: 'p2', bg: C.sky }, { t: '3rd place · Trabecular Engineer', c: 'p3', bg: C.green }];
+  const meta = solo ? [{ t: 'Your session', c: 'p1', bg: C.o600 }] : [{ t: '1st place · Apex Bone Architect', c: 'p1', bg: C.o600 }, { t: '2nd place · Cortical Specialist', c: 'p2', bg: C.sky }, { t: '3rd place · Trabecular Engineer', c: 'p3', bg: C.green }];
   const top = r.slice(0, 3), order = top.length === 3 ? [1, 0, 2] : top.length === 2 ? [1, 0] : [0];
   const pd = $('#podium'); pd.style.gridTemplateColumns = `repeat(${order.length},1fr)`;
   pd.innerHTML = order.map(i => { const t = top[i], m = meta[i]; return `<div class="pcard ${m.c}"><span class="tag" style="background:${m.bg}">${m.t}</span><h3>${esc(t.name)}</h3><div class="big tnum">${total(t)}</div><div class="small muted" style="font-weight:800">${accOf(t)}% accuracy · best streak ${t.best}</div></div>`; }).join('');
@@ -1971,12 +1993,17 @@ function showStandings(final, reason) {
   } else if (S.teams.some(t => t.answered)) { det.classList.remove('hidden'); det.open = false; setText('#reviewSum', 'No missed questions so far. Great work!'); $('#reviewList').innerHTML = ''; }
   else det.classList.add('hidden');
   $('#endBack').classList.toggle('hidden', final); $('#endAgain').classList.toggle('hidden', !final); $('#endNew').classList.toggle('hidden', !final);
+  $('#awards').classList.toggle('hidden', solo); $('#endCsv').classList.toggle('hidden', solo); setText('#endAgain', solo ? 'Play again' : 'Rematch (same teams)'); setText('#endNew', solo ? 'Back to the lobby' : 'New match');
   $('#endModal').classList.remove('hidden'); $('#endShare').classList.toggle('hidden', !final); $('#endPractice').classList.toggle('hidden', !final);
-  if (final) { pgMatchDone('solo:' + Date.now(), false); PG.last = { kind: 'solo', rows: r.slice(0, 4).map((t, i) => ({ rank: i + 1, name: t.name, score: total(t), mine: false })), me: '' }; Sound.play('win'); gbEndLine('#gbEnd'); } else $('#gbEnd').classList.add('hidden');
+  if (final) {
+    if (solo) { soloCount(); const t0 = S.teams[0]; PG.last = { kind: 'session', rows: GKEYS.filter(k => t0.scores[k] > 0).sort((a, b) => t0.scores[b] - t0.scores[a]).slice(0, 4).map(k => ({ rank: '', name: GAMES[k].name, score: t0.scores[k], mine: false })), me: t0.name }; }
+    else { pgMatchDone('solo:' + Date.now(), false); PG.last = { kind: 'solo', rows: r.slice(0, 4).map((t, i) => ({ rank: i + 1, name: t.name, score: total(t), mine: false })), me: '' }; }
+    Sound.play('win'); gbEndLine('#gbEnd');
+  } else $('#gbEnd').classList.add('hidden');
 }
 $('#endBack').addEventListener('click', () => { $('#endModal').classList.add('hidden'); });
-$('#endAgain').addEventListener('click', () => { $('#endModal').classList.add('hidden'); startMatch(S.game); });
-$('#endNew').addEventListener('click', () => { $('#endModal').classList.add('hidden'); S.match.active = false; goLobby(); });
+$('#endAgain').addEventListener('click', () => { $('#endModal').classList.add('hidden'); if (S.solo) startSolo(S.game); else startMatch(S.game); });
+$('#endNew').addEventListener('click', () => { $('#endModal').classList.add('hidden'); if (S.solo) { soloLeave(); return; } S.match.active = false; goLobby(); });
 $('#endCsv').addEventListener('click', () => {
   const r = [...S.teams].sort((a, b) => total(b) - total(a));
   const rows = [['Rank', 'Team', 'Total', ...GKEYS.map(k => GAMES[k].name), 'Answered', 'Correct', 'Accuracy %', 'Best streak']];
@@ -1991,7 +2018,7 @@ $('#endCsv').addEventListener('click', () => {
 /* ---------------------------------------------------------- start-up */
 function boot() {
   try { S.focus = localStorage.getItem('kin2-focus') !== '0'; } catch (_) { }
-  buildGameCards();
+  buildGameCards(); soBuild();
   const sv = loadSaved();
   if (sv && sv.teams && sv.teams.length) {
     S.teams = sv.teams; S.minutes = sv.minutes || 10; S.turnLen = sv.turnLen || 90; S.game = GAMES[sv.game] ? sv.game : 'runner';
@@ -4331,13 +4358,13 @@ function shDraw(D) {
   /* last match or badges */
   const unlocked = D.badges.filter(x => x.on);
   if (D.last && D.last.rows && D.last.rows.length) {
-    shTxt(g, D.last.kind === 'live' ? 'LAST LIVE MATCH' : 'LAST MATCH', 80, 1032, 28, 900, C.o700, 'left');
+    shTxt(g, D.last.kind === 'live' ? 'LAST LIVE MATCH' : D.last.kind === 'session' ? 'LAST SOLO SESSION' : 'LAST MATCH', 80, 1032, 28, 900, C.o700, 'left');
     unlocked.slice(0, 6).forEach((x, i) => shMedal(g, x.b, 984 - i * 62, 1018, 52, true));
     const rows = D.last.rows.slice(0, 4), gap = rows.length > 3 ? 44 : 50;
     rows.forEach((r, i) => {
       const y = 1060 + i * gap; if (r.mine) { g.fillStyle = C.o100; shRR(g, 70, y - 3, 940, gap - 6, 14); g.fill(); }
-      shTxt(g, '#' + r.rank, 94, y + 31, 30, 900, r.rank === 1 ? C.o600 : C.ink2, 'left');
-      shTxt(g, r.name, 190, y + 31, 30, r.mine ? 900 : 700, C.ink, 'left', 640);
+      if (r.rank) shTxt(g, '#' + r.rank, 94, y + 31, 30, 900, r.rank === 1 ? C.o600 : C.ink2, 'left');
+      shTxt(g, r.name, r.rank ? 190 : 94, y + 31, 30, r.mine ? 900 : 700, C.ink, 'left', 640);
       shTxt(g, String(r.score), 990, y + 31, 30, 900, C.ink, 'right');
     });
   } else {
@@ -4383,6 +4410,102 @@ $('#shSave').addEventListener('click', () => { if (shSaveFile()) setText('#shMsg
 $('#shClose').addEventListener('click', () => { $('#shModal').classList.add('hidden'); });
 window.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#shModal').classList.contains('hidden')) { e.preventDefault(); e.stopImmediatePropagation(); $('#shModal').classList.add('hidden'); } }, true);
 $('#endShare').addEventListener('click', () => shOpen());
+
+/* =====================================================================
+   SOLO — one-tap play for a single player (no teams, no room, no clock).
+   It runs as a normal match with ONE team. The team list and any match
+   in progress are kept aside and put back when the solo session ends.
+   Every point already reaches the global ranking through addPoints().
+   ===================================================================== */
+const SO = { t: 0, html: '' };
+
+function soloName() { const P = GB.prof; return (P.joined && P.name) || 'You'; }
+
+function startSolo(game) {
+  if (S.live) return;
+  if (!S.solo) S.solo = { stash: { teams: S.teams, match: S.match }, counted: false };
+  S.solo.counted = false;
+  const t = mkTeam(soloName(), 0); Object.assign(t, { bank: 3600, hints: 3, turns: 1 });
+  S.teams = [t];
+  S.match = { active: true, turnIdx: 0, turnLeft: 0, turnTotal: 1, turnNo: 1, pendingEnd: null, ended: false, turnStartPts: 0 };
+  S.game = GAMES[game] ? game : (S.game || 'runner');
+  $('#endModal').classList.add('hidden'); $('#hoModal').classList.add('hidden');
+  $('#log').innerHTML = '<p class="o">Solo session started. Good luck!</p>';
+  SO.t = 0; fsDeclined = false; enterArena(); if (S.focus) enterFS();
+  gbPeek(6000); Sound.play('go'); loadGame(S.game, false);
+}
+
+function soloPlayed() { const t = S.teams[0]; return !!(S.solo && t && (total(t) || t.answered)); }
+function soloCount() { if (!S.solo || S.solo.counted || !soloPlayed()) return; S.solo.counted = true; pgMatchDone('solo:' + Date.now(), false); }
+
+/* leave solo and put the lobby back exactly as it was */
+function soloLeave() {
+  if (!S.solo) return;
+  soloCount();
+  const st = S.solo.stash; S.solo = null; S.teams = st.teams; S.match = st.match;
+  Qm.active = null; $('#qModal').classList.add('hidden'); $('#endModal').classList.add('hidden'); hideOverlay(); clearToast();
+  S.round = 'idle'; Slow.t = 0; keysDown.clear(); setPauseLabel();
+  $('#endMatchBtn').classList.remove('hidden'); setText('#endTurnBtn', 'End my turn'); setText('#standH', 'Live standings'); setText('#standSub', 'All games combined'); $('#endCsv').classList.remove('hidden'); $('#awards').classList.remove('hidden');
+  goLobby();
+}
+
+function soloFinish(reason) {
+  if (!soloPlayed()) { soloLeave(); return; }
+  S.match.active = false; S.match.ended = true; S.round = 'idle'; Slow.t = 0; exitFS(); hideOverlay(); $('#qModal').classList.add('hidden'); Qm.active = null;
+  clearToast(); setPauseLabel(); syncFocus(); Sound.play('win'); showStandings(true, reason || 'Solo session complete.');
+}
+
+function soloUI() {                                          // arena controls that make no sense without turns
+  if (!S.solo) return;
+  $('#endMatchBtn').classList.add('hidden'); $('#clockBox').classList.add('hidden'); $('#standingsBtn').classList.add('hidden');
+  setText('#endTurnBtn', 'Finish');       // the one button that stays visible in focus mode
+  setText('#standH', 'Global ranking'); setText('#standSub', 'Your points count here');
+}
+
+/* HUD pieces used while a solo session is on screen */
+function soloTeamBar() {
+  const t = S.teams[0]; if (!t) return;
+  $('#tchips').innerHTML = `<div class="tchip on"><span class="tdot" style="background:${TEAM_COLORS[0]};box-shadow:0 0 0 2px #fff"></span><span class="nm">${esc(t.name)}</span><span class="sc tnum">${total(t)}</span></div>`;
+}
+function soloSide() {
+  const t = S.teams[0]; if (!t) return;
+  const acc = t.answered ? Math.round(100 * t.correct / t.answered) : 0, m = streakMult(t.streak);
+  $('#meCard').innerHTML = `<div class="nm"><span class="tdot" style="background:${TEAM_COLORS[0]}"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.name)}</span><span class="chip chip-solid" style="margin-left:auto">Solo</span></div>
+    <div class="mstats"><div><small>This session</small><b class="tnum">${total(t)}</b></div><div><small>Streak</small><b class="tnum">${t.streak}${m > 1 ? ' x' + m : ''}</b></div><div><small>Accuracy</small><b class="tnum">${acc}%</b></div></div>
+    <div class="row between small" style="margin-top:10px;font-weight:800;color:var(--ink3)"><span>No time limit</span><span>Hints left: ${t.hints}</span></div>`;
+  const hf = $('#hudFloat'); hf.innerHTML = t.streak >= 2 ? `<span class="chip chip-solid">Streak ${t.streak} · x${m}</span>` : '';
+  const now = Date.now(); if (now - SO.t < 700) return; SO.t = now;
+  const P = GB.prof; let h;
+  if (!P.joined) h = `<p class="sub" style="font-size:13px">${P.t ? 'You have ' + pgFmt(P.t) + ' points waiting. ' : ''}Join the ranking from the lobby (choose a nickname) to put your points on the leaderboard.</p>`;
+  else {
+    const arr = gbMerged(), me = arr.find(e => e.id === P.id);
+    const row = e => `<div class="srow ${e.id === P.id ? 'cur' : ''}"><span class="row" style="gap:8px;min-width:0"><span class="rk">#${e.rank}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(e.n)}</span></span><span class="pt tnum">${e.t}</span></div>`;
+    h = arr.slice(0, 3).map(row).join('');
+    if (me && me.rank > 3) h += '<div class="gbgap">&middot;&middot;&middot;</div>' + row(me);
+    h += `<p class="small muted" style="margin-top:6px">${GB.loaded ? 'Total on the leaderboard, all sessions together.' : 'Leaderboard updates when you are back in the lobby.'}</p>`;
+  }
+  if (h !== SO.html) { SO.html = h; $('#standList').innerHTML = h; }
+}
+
+/* the lobby card */
+function soBuild() {
+  $('#soGames').innerHTML = GKEYS.map(k => `<button type="button" class="gp" data-g="${k}" aria-label="Play ${esc(GAMES[k].name)} alone">${GAMES[k].icon}<span>${esc(GAMES[k].name)}</span></button>`).join('');
+}
+function soRender() {
+  if (!$('#soCard')) return;
+  const P = GB.prof; $('#soNickRow').classList.toggle('hidden', !!P.joined);
+  let txt;
+  if (P.joined) { const arr = gbMerged(), me = arr.find(e => e.id === P.id); txt = me && GB.loaded ? 'You are #' + me.rank + ' of ' + arr.length : pgFmt(P.t) + ' points'; }
+  else txt = P.t ? pgFmt(P.t) + ' points waiting' : 'Not on the leaderboard yet';
+  setText('#soRank', txt);
+  setText('#soNote', P.joined ? 'Playing as ' + P.name + '. Your points are added to the global ranking while you play.' : 'Type a nickname above before you start, or join the ranking later. Points you earn now are kept on this phone and added when you join.');
+}
+$('#soGames').addEventListener('click', e => {
+  const b = e.target.closest('.gp'); if (!b || S.live || S.solo) return;
+  if (!GB.prof.joined) { const nm = gbName($('#soNick').value); if (nm.length >= 2) { $('#gbName').value = nm; gbSubmit(); } }
+  Sound.play('click'); startSolo(b.dataset.g);
+});
+$('#soNick').addEventListener('keydown', e => { if (e.key === 'Enter') { const nm = gbName($('#soNick').value); if (nm.length >= 2 && !GB.prof.joined) { $('#gbName').value = nm; gbSubmit(); soRender(); } } });
 
 /* =====================================================================
    LIVE ROOM — everyone plays at the same time from their own phone.
@@ -4965,7 +5088,7 @@ boot();
 liveInit();
 gbInit();
 pgInit();
-window.BoneLab={endRound,PG,pgCheck,pgAnswer,pgRound,pgMatchDone,pgWeakest,pgRender,PR,prStart,prAnswer,prNext,prClose,prPick,SH,shOpen,shData,shDraw,BADGES,LEVELS,lvIndex,GB,gbMerged,gbRender,gbAdd,gbPublishAll,gbTick,gbPeek,gbSubmit,gbWatch,gbLineHTML,L,lapi,lpost,hostAct,Relay,RELAY_BROKERS,liveBoard,S,GAMES,QB,askModal,answerModal,loadGame,startMatch,endTurn,addTeam,registerAnswer,pickQ,mcq,addPoints,total,FX,Qm,showStandings,finishMatch,keysDown,Slow,slowmo,setFocus,syncFocus,getW:()=>W,getH:()=>H};
+window.BoneLab={endRound,startSolo,soloLeave,soloFinish,soloPlayed,soRender,PG,pgCheck,pgAnswer,pgRound,pgMatchDone,pgWeakest,pgRender,PR,prStart,prAnswer,prNext,prClose,prPick,SH,shOpen,shData,shDraw,BADGES,LEVELS,lvIndex,GB,gbMerged,gbRender,gbAdd,gbPublishAll,gbTick,gbPeek,gbSubmit,gbWatch,gbLineHTML,L,lapi,lpost,hostAct,Relay,RELAY_BROKERS,liveBoard,S,GAMES,QB,askModal,answerModal,loadGame,startMatch,endTurn,addTeam,registerAnswer,pickQ,mcq,addPoints,total,FX,Qm,showStandings,finishMatch,keysDown,Slow,slowmo,setFocus,syncFocus,getW:()=>W,getH:()=>H};
 
 })();
 </script>
