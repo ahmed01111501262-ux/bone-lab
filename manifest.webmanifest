@@ -1,0 +1,16 @@
+{
+  "name": "Kinesiology 2: Bone Lab Arcade",
+  "short_name": "Bone Lab",
+  "description": "Six bone games for Kinesiology 2, Chapter 1. Play alone, with a team or live with your class.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#FFF7ED",
+  "theme_color": "#EA580C",
+  "lang": "en",
+  "categories": ["education", "games"],
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

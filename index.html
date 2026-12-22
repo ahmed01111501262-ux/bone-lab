@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Kinesiology 2: Bone Lab Arcade</title>
 <meta name="theme-color" content="#EA580C">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Bone Lab"><meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&display=swap" rel="stylesheet">
 <style>
@@ -441,6 +445,9 @@ body.live:not(.focus) .howto #resetBtn{display:none}
 #prModal .sheet{max-width:640px}
 #shImg{display:block;max-height:62vh;object-fit:contain;background:var(--o50)}
 
+.pwacard{margin-bottom:18px;border-style:dashed;border-color:var(--o300);background:var(--o50)}
+.pwacard .h3{margin:0 0 2px}
+
 </style>
 </head>
 <body class="noselect">
@@ -497,6 +504,13 @@ body.live:not(.focus) .howto #resetBtn{display:none}
       </div>
       <div id="soGames" class="gpick" style="margin:16px 0 0"></div>
       <p id="soNote" class="small muted mt12"></p>
+    </div>
+
+    <div id="pwaCard" class="card pad pwacard hidden">
+      <div class="row between wrapx">
+        <div style="min-width:0;flex:1 1 240px"><h3 class="h3">Install Bone Lab on your phone</h3><p id="pwaText" class="sub" style="font-size:13px"></p></div>
+        <div class="row" style="gap:8px"><button id="pwaInstall" class="btn btn-primary btn-sm" type="button">Install app</button><button id="pwaClose" class="btn btn-ghost btn-sm" type="button">Not now</button></div>
+      </div>
     </div>
 
     <div id="liveCard" class="card pad livecard">
@@ -4508,6 +4522,53 @@ $('#soGames').addEventListener('click', e => {
 $('#soNick').addEventListener('keydown', e => { if (e.key === 'Enter') { const nm = gbName($('#soNick').value); if (nm.length >= 2 && !GB.prof.joined) { $('#gbName').value = nm; gbSubmit(); soRender(); } } });
 
 /* =====================================================================
+   PWA — install Bone Lab on the home screen, offline shell
+   (manifest.webmanifest, sw.js and the icons sit next to index.html)
+   ===================================================================== */
+const PWA = { ev: null, shown: false, t0: Date.now() };
+const PWA_KEY = 'kin2-pwa';
+const pwaStandalone = () => { try { return matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches || navigator.standalone === true; } catch (_) { return false; } };
+const pwaIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const pwaMobile = () => pwaIOS() || /android/i.test(navigator.userAgent);
+const pwaHttps = () => location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+function pwaGet() { try { return JSON.parse(localStorage.getItem(PWA_KEY)) || {}; } catch (_) { return {}; } }
+function pwaPut(o) { try { localStorage.setItem(PWA_KEY, JSON.stringify(Object.assign(pwaGet(), o))); } catch (_) { /* ignore */ } }
+
+function pwaRegister() {                                     // offline copy; skipped for local tests (?broker=...) and file:// pages
+  try {
+    if (!('serviceWorker' in navigator) || !pwaHttps() || /[?&]broker=/.test(location.search)) return;
+    window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => { /* hosted without sw.js: fine */ }); });
+  } catch (_) { /* ignore */ }
+}
+
+function pwaRender() {
+  const card = $('#pwaCard'); if (!card) return;
+  const st = pwaGet(), now = Date.now();
+  const hide = pwaStandalone() || st.installed || (st.x && now - st.x < 14 * 864e5) || !pwaHttps();
+  let mode = '';                                             // 'prompt' = real install button, 'ios' / 'menu' = how-to text
+  if (!hide) {
+    if (PWA.ev) mode = 'prompt';
+    else if (pwaIOS()) mode = 'ios';
+    else if (pwaMobile() && now - PWA.t0 > 5000) mode = 'menu';
+  }
+  card.classList.toggle('hidden', !mode); if (!mode) return;
+  $('#pwaInstall').classList.toggle('hidden', mode !== 'prompt');
+  setText('#pwaText', mode === 'prompt' ? 'Add it to your home screen. It opens like an app, full screen, and works even without internet.'
+    : mode === 'ios' ? 'In Safari tap the Share button, then "Add to Home Screen". It opens like an app, full screen.'
+      : 'Open your browser menu and choose "Install app" or "Add to Home screen". It opens like an app, full screen.');
+  if (!PWA.shown) { PWA.shown = true; }
+}
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); PWA.ev = e; pwaRender(); });
+window.addEventListener('appinstalled', () => { PWA.ev = null; pwaPut({ installed: 1 }); pwaRender(); try { Sound.play('win'); } catch (_) { /* ignore */ } });
+$('#pwaInstall').addEventListener('click', async () => {
+  const ev = PWA.ev; if (!ev) return;
+  try { ev.prompt(); const r = await ev.userChoice; if (r && r.outcome === 'accepted') pwaPut({ installed: 1 }); else pwaPut({ x: Date.now() }); } catch (_) { /* ignore */ }
+  PWA.ev = null; pwaRender();
+});
+$('#pwaClose').addEventListener('click', () => { pwaPut({ x: Date.now() }); pwaRender(); });
+function pwaInit() { pwaRegister(); pwaRender(); setInterval(() => { if (gbLobbyVisible()) pwaRender(); }, 2500); }
+
+/* =====================================================================
    LIVE ROOM — everyone plays at the same time from their own phone.
    Two ways to connect (same screens, same rules):
    - SERVER mode: talks to server.js with fetch + Server-Sent Events.
@@ -5088,6 +5149,7 @@ boot();
 liveInit();
 gbInit();
 pgInit();
+pwaInit();
 window.BoneLab={endRound,startSolo,soloLeave,soloFinish,soloPlayed,soRender,PG,pgCheck,pgAnswer,pgRound,pgMatchDone,pgWeakest,pgRender,PR,prStart,prAnswer,prNext,prClose,prPick,SH,shOpen,shData,shDraw,BADGES,LEVELS,lvIndex,GB,gbMerged,gbRender,gbAdd,gbPublishAll,gbTick,gbPeek,gbSubmit,gbWatch,gbLineHTML,L,lapi,lpost,hostAct,Relay,RELAY_BROKERS,liveBoard,S,GAMES,QB,askModal,answerModal,loadGame,startMatch,endTurn,addTeam,registerAnswer,pickQ,mcq,addPoints,total,FX,Qm,showStandings,finishMatch,keysDown,Slow,slowmo,setFocus,syncFocus,getW:()=>W,getH:()=>H};
 
 })();
