@@ -448,6 +448,28 @@ body.live:not(.focus) .howto #resetBtn{display:none}
 .pwacard{margin-bottom:18px;border-style:dashed;border-color:var(--o300);background:var(--o50)}
 .pwacard .h3{margin:0 0 2px}
 
+/* ---------------- touch controls ---------------- */
+.tlayer{position:absolute;inset:0;z-index:3;pointer-events:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.tlayer.hidden{display:none}
+.tdock{position:absolute;bottom:10px;display:flex;gap:8px;align-items:flex-end;pointer-events:none}
+.tdock.l{left:10px}
+.tdock.r{right:10px;flex-direction:row-reverse}
+.tlayer .tb{pointer-events:auto;touch-action:none;flex:0 0 auto;opacity:.92;box-shadow:0 6px 16px rgba(15,23,42,.25);border:2px solid #fff;-webkit-tap-highlight-color:transparent}
+.tlayer .tb.round{width:82px;height:82px;border-radius:50%;padding:0;font-size:15px;font-weight:900;line-height:1.1;display:flex;align-items:center;justify-content:center;text-align:center}
+.tlayer .tb.sm{padding:9px 13px;font-size:12px;border-radius:14px;min-height:40px;white-space:nowrap;max-width:46vw}
+.tlayer .tb:active{transform:scale(.96);opacity:1}
+.tjoy{position:absolute;border-radius:50%;background:rgba(255,247,237,.45);border:3px solid rgba(234,88,12,.75);box-shadow:0 6px 18px rgba(15,23,42,.18);display:flex;align-items:center;justify-content:center;pointer-events:none;box-sizing:border-box}
+.tjoy.hidden{display:none}
+.tjoy i{display:block;border-radius:50%;background:radial-gradient(circle at 35% 30%,#FDBA74,#EA580C);border:2px solid #fff;box-shadow:0 4px 10px rgba(15,23,42,.3)}
+body.touch #controls.tov{display:none}
+.teamopt.full{opacity:.55;cursor:not-allowed}
+.teamopt.full:hover{transform:none;border-color:var(--o200);background:#fff}
+.chip.chip-full{background:#FEE2E2;color:#991B1B;border-color:#FCA5A5}
+.chip.chip-need{background:#FEF3C7;color:#92400E;border-color:#FCD34D}
+.muted.need,.need{color:#B45309;font-weight:900}
+.teamlist{max-height:52vh;overflow-y:auto;padding:2px}
+body.touch .unitbtn{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+
 </style>
 </head>
 <body class="noselect">
@@ -583,9 +605,9 @@ body.live:not(.focus) .howto #resetBtn{display:none}
         <div class="row between wrapx mb16" style="padding-bottom:14px;border-bottom:1px solid var(--o200)">
           <div>
             <h2 class="h2">Step 1: Create Your Teams</h2>
-            <p class="sub">2 to 6 teams. Teams take turns on one shared screen. Each team has its own time bank.</p>
+            <p class="sub">2 to 60 teams. Teams take turns on one shared screen. Each team has its own time bank.</p>
           </div>
-          <span id="teamCount" class="chip">0 of 6 teams</span>
+          <span id="teamCount" class="chip">0 of 60 teams</span>
         </div>
         <div class="field">
           <label for="teamName">Team name</label>
@@ -704,6 +726,7 @@ body.live:not(.focus) .howto #resetBtn{display:none}
           <div class="stagewrap">
           <div id="stage" class="stage">
             <canvas id="cv"></canvas>
+            <div id="tlayer" class="tlayer hidden" aria-hidden="false"></div>
             <div id="hudFloat" class="hudfloat"></div>
             <div id="toastBox"></div>
             <div id="overlay" class="overlay">
@@ -1429,7 +1452,16 @@ const FX = {
 
 /* ---------------------------------------------------------------- state */
 const GKEYS = ['runner', 'maze', 'defender', 'tower', 'xray', 'clash'];
-const TEAM_COLORS = ['#EA580C', '#0284C7', '#16A34A', '#E11D48', '#7C3AED', '#D97706', '#0D9488', '#4F46E5'];
+const Q_SECONDS = 30;                                         // time to answer one question
+const ROOM_MAX = 400;                                         // a live room holds up to 400 players
+const MAX_TEAMS = ROOM_MAX;                                   // ...so up to 400 teams (when every team is one player)
+const LOCAL_MAX_TEAMS = 60;                                   // same-screen mode: teams take turns on one phone
+const TEAM_SIZES = [1, 2, 3, 4, 5, 6, 8, 10], DEF_TEAM_SIZE = 4;   // the host picks how many players a team can hold
+const TEAM_COLORS = (() => {                                  // 8 hand-picked colours, then more spread around the colour wheel
+  const a = ['#EA580C', '#0284C7', '#16A34A', '#E11D48', '#7C3AED', '#D97706', '#0D9488', '#4F46E5'];
+  for (let i = 0; a.length < MAX_TEAMS; i++) a.push(`hsl(${Math.round((i * 137.508 + 20) % 360)},${62 + (i % 3) * 10}%,${36 + (i % 5) * 5}%)`);
+  return a;
+})();
 const GAMES = {};
 const S = {
   teams: [], minutes: 10, turnLen: 90, focus: true, live: null, solo: null, view: 'lobby', game: 'runner', round: 'idle', count: 0,
@@ -1465,6 +1497,7 @@ function clearSave() { try { localStorage.removeItem(KEY); } catch (e) { } }
 const cv = $('#cv'), ctx = cv.getContext('2d'), stageEl = $('#stage');
 let W = 0, H = 0, DPR = 1, TIME = 0;
 const keysDown = new Set();
+const inputReset = () => { keysDown.clear(); touchCancel(); };
 
 /* ------------------------------------------------------------ HUD */
 const setText = (sel, v) => { const e = $(sel); if (e && e.textContent !== v) e.textContent = v; };
@@ -1565,9 +1598,9 @@ function awardAnswer(base, res, o = {}) {
 /* modal question */
 const Qm = { active: null };
 function askModal(cfg) {
-  const t = T(), q = cfg.q || pickQ(t), m = mcq(q, 4), limit = cfg.limit || 20;
+  const t = T(), q = cfg.q || pickQ(t), m = mcq(q, 4), limit = cfg.limit || Q_SECONDS;
   Qm.active = { q, opts: m.opts, ci: m.ci, phase: 'answering', left: limit, total: limit, hinted: false, cfg };
-  keysDown.clear(); Sound.play('gate');
+  inputReset(); Sound.play('gate');
   setText('#qBadge', cfg.badge || 'Question'); setText('#qTopic', q.t); setText('#qDiff', DIFF_NAME[q.d]);
   const nm = streakMult(t.streak + 1); setText('#qReward', (cfg.reward || '') + (nm > 1 ? ' · x' + nm + ' streak' : ''));
   setText('#qPrompt', q.q);
@@ -1633,8 +1666,12 @@ const hideOverlay = () => $('#overlay').classList.add('hidden');
 
 function buildControls(g) {
   const box = $('#controls'); box.innerHTML = '';
+  const tg = touchOn() && g.touch ? g.touch : null;              // touch mode: gestures replace most buttons
+  touchReset(tg);
+  box.classList.toggle('tov', !!tg && !Object.values(tg.btns || {}).some(o => o.bar));
   (g.controls || []).forEach(c => {
-    const b = document.createElement('button'); b.type = 'button'; b.id = 'ctl-' + c.id; b.className = 'btn ' + (c.cls || 'btn-soft') + (c.extra ? ' ' + c.extra : ''); b.innerHTML = c.html;
+    const to = tg ? (tg.btns || {})[c.id] : null; if (tg && !to) return;       // this button is replaced by touch
+    const b = document.createElement('button'); b.type = 'button'; b.id = 'ctl-' + c.id; b.className = 'btn ' + (c.cls || 'btn-soft') + (c.extra ? ' ' + c.extra : '') + (to && !to.bar ? ' tb' + (to.round ? ' round' : ' sm') : ''); b.innerHTML = c.html;
     const live = () => S.round === 'running' && !Qm.active;
     if (c.down) {
       b.addEventListener('pointerdown', e => { e.preventDefault(); if (live()) c.down(); });
@@ -1642,7 +1679,14 @@ function buildControls(g) {
       b.addEventListener('pointerup', up); b.addEventListener('pointerleave', up); b.addEventListener('pointercancel', up);
       b.addEventListener('click', e => { if (e.detail === 0 && live()) { c.down(); c.up && c.up(); } });
     } else if (c.click) b.addEventListener('click', () => { if (live()) c.click(); });
-    box.appendChild(b);
+    if (c.drag) {                                               // drag a button onto the game to use it there (Remodeling Clash: drag a cell onto a lane)
+      let on = false; const hit = e => { const el = document.elementFromPoint(e.clientX, e.clientY); return el && $('#stage').contains(el); };
+      b.addEventListener('pointerdown', () => { on = true; });
+      b.addEventListener('pointermove', e => { if (on && c.dragMove) c.dragMove(hit(e) ? ptr(e) : null); });
+      const end = e => { if (!on) return; on = false; if (c.dragMove) c.dragMove(null); if (e.type === 'pointerup' && hit(e) && live()) c.drag(ptr(e)); };
+      b.addEventListener('pointerup', end); b.addEventListener('pointercancel', end);
+    }
+    (to && !to.bar ? touchDock(to.side) : box).appendChild(b);
   });
 }
 const ctl = id => $('#ctl-' + id);
@@ -1665,13 +1709,13 @@ function setPauseLabel() {
 }
 function loadGame(key, auto = false) {
   const g = GAMES[key]; if (!g) return;
-  S.game = key; S.round = 'ready'; S.R = { points: 0, right: 0, wrong: 0 }; if (S.solo && T()) T().hints = Math.max(T().hints, 3); FX.reset(); clearToast(); keysDown.clear(); Slow.t = 0; syncFocus();
+  S.game = key; S.round = 'ready'; S.R = { points: 0, right: 0, wrong: 0 }; if (S.solo && T()) T().hints = Math.max(T().hints, 3); FX.reset(); clearToast(); inputReset(); Slow.t = 0; syncFocus();
   resize(true); g.init();
   $$('#gameTabs .tab').forEach(b => b.classList.toggle('on', b.dataset.g === key));
-  setText('#howTitle', `Game ${GKEYS.indexOf(key) + 1}: ${g.name}`); setText('#howText', g.how); setText('#noteText', g.note);
+  setText('#howTitle', `Game ${GKEYS.indexOf(key) + 1}: ${g.name}`); setText('#howText', (touchOn() && g.thow) || g.how); setText('#noteText', g.note);
   buildControls(g); if (g.resize) g.resize(W, H); setPauseLabel();
   if (auto) { startRound(); return; }
-  showOverlay({ badge: 'Ready', title: g.name, text: g.summary, keys: g.keys, btns: [{ label: 'Start round', fn: startRound }] });
+  showOverlay({ badge: 'Ready', title: g.name, text: g.summary, keys: (touchOn() && g.tkeys) || g.keys, btns: [{ label: 'Start round', fn: startRound }] });
   save();
 }
 function startRound() {
@@ -1682,12 +1726,12 @@ function startRound() {
 }
 function pauseRound() {
   if (S.round !== 'running' && S.round !== 'count') return;
-  S.round = 'paused'; keysDown.clear(); setPauseLabel();
+  S.round = 'paused'; inputReset(); setPauseLabel();
   showOverlay({ badge: 'Paused', title: 'Round paused', text: S.live ? 'You are paused, but the match clock keeps running for everyone.' : 'The turn clock is stopped. Take a breath, then continue.', btns: [{ label: 'Resume', fn: resumeRound }] });
 }
 function resumeRound() { if (S.round !== 'paused') return; hideOverlay(); S.round = 'count'; S.count = 1.2; S.lastDigit = ''; setPauseLabel(); }
 function endRound(title, text, good = false) {
-  if (S.round === 'over') return; S.round = 'over'; keysDown.clear(); Slow.t = 0; const t = T(); t.played[S.game] = true; pgRound(S.game, S.R);
+  if (S.round === 'over') return; S.round = 'over'; inputReset(); Slow.t = 0; const t = T(); t.played[S.game] = true; pgRound(S.game, S.R);
   Sound.play(good ? 'win' : 'lose'); setPauseLabel();
   showOverlay({
     badge: good ? 'Round cleared' : 'Round over', title, text,
@@ -1736,7 +1780,7 @@ function endTurn(reason) {
   if (!S.match.active || S.solo) return;
   if (Qm.active) { S.match.pendingEnd = reason; return; }
   if (S.round === 'idle') return;
-  S.match.pendingEnd = null; S.round = 'idle'; Slow.t = 0; hideOverlay(); keysDown.clear(); clearToast(); setPauseLabel();
+  S.match.pendingEnd = null; S.round = 'idle'; Slow.t = 0; hideOverlay(); inputReset(); clearToast(); setPauseLabel();
   const t = T(), n = S.teams.length, prev = { name: t.name, gained: total(t) - S.match.turnStartPts, reason };
   log(`${t.name}: turn over (${prev.gained >= 0 ? '+' : ''}${prev.gained}).`, 'o');
   let found = -1;
@@ -1824,9 +1868,9 @@ window.addEventListener('keydown', e => {
 });
 window.addEventListener('keyup', e => { keysDown.delete(e.key.toLowerCase()); const g = curG(); if (S.round === 'running' && g.keyup) g.keyup(e); });
 const ptr = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * (W / r.width), y: (e.clientY - r.top) * (H / r.height) }; };
-cv.addEventListener('pointerdown', e => { try { cv.setPointerCapture(e.pointerId); } catch (_) { } if (S.round !== 'running' || Qm.active) return; const p = ptr(e), g = curG(); g.pdown && g.pdown(p.x, p.y, e); });
-cv.addEventListener('pointermove', e => { if (S.round !== 'running' || Qm.active) return; const p = ptr(e), g = curG(); g.pmove && g.pmove(p.x, p.y, e); });
-const pup = e => { if (S.round !== 'running') return; const p = ptr(e), g = curG(); g.pup && g.pup(p.x, p.y, e); };
+cv.addEventListener('pointerdown', e => { try { cv.setPointerCapture(e.pointerId); } catch (_) { } if (touchPtr('down', e)) return; if (S.round !== 'running' || Qm.active) return; const p = ptr(e), g = curG(); g.pdown && g.pdown(p.x, p.y, e); });
+cv.addEventListener('pointermove', e => { if (touchPtr('move', e)) return; if (S.round !== 'running' || Qm.active) return; const p = ptr(e), g = curG(); g.pmove && g.pmove(p.x, p.y, e); });
+const pup = e => { if (touchPtr(e.type === 'pointerup' ? 'up' : 'cancel', e)) return; if (S.round !== 'running') return; const p = ptr(e), g = curG(); g.pup && g.pup(p.x, p.y, e); };
 cv.addEventListener('pointerup', pup); cv.addEventListener('pointercancel', pup);
 cv.addEventListener('contextmenu', e => e.preventDefault());
 
@@ -1917,14 +1961,14 @@ function setLobbyErr(msg) { const e = $('#teamErr'); e.textContent = msg || ''; 
 function addTeam(name) {
   name = (name || '').trim(); setLobbyErr('');
   if (!name) return setLobbyErr('Please type a team name first.');
-  if (S.teams.length >= 6) return setLobbyErr('Maximum of 6 teams.');
+  if (S.teams.length >= LOCAL_MAX_TEAMS) return setLobbyErr('Maximum of ' + LOCAL_MAX_TEAMS + ' teams.');
   if (S.teams.some(t => t.name.toLowerCase() === name.toLowerCase())) return setLobbyErr('A team with that name already exists.');
-  const used = S.teams.map(t => t.ci), ci = [0, 1, 2, 3, 4, 5].find(i => !used.includes(i));
+  const used = S.teams.map(t => t.ci), ci = TEAM_COLORS.findIndex((_, i) => !used.includes(i));
   S.teams.push(mkTeam(name, ci)); $('#teamName').value = ''; Sound.play('collect'); renderLobby(); save();
 }
 function renderRoster() {
   const box = $('#roster'), n = S.teams.length;
-  setText('#teamCount', `${n} of 6 teams`); $('#startMatchBtn').disabled = n < 2;
+  setText('#teamCount', `${n} of ${LOCAL_MAX_TEAMS} teams`); $('#startMatchBtn').disabled = n < 2;
   if (!n) { box.innerHTML = '<div class="empty"><p class="h3">No teams yet</p><p class="sub">Type a name above and press <b style="color:var(--o600)">Create Team</b>, or load the sample teams.</p></div>'; return; }
   box.innerHTML = S.teams.map((t, i) => `<div class="team-card"><div class="row" style="min-width:0"><span class="tdot" style="background:${TEAM_COLORS[t.ci]}"></span><div style="min-width:0"><b>${esc(t.name)}</b><span class="chip" style="margin-top:3px">Team ${i + 1} · Ready</span></div></div><button class="x-btn" type="button" data-rm="${i}">Remove</button></div>`).join('');
 }
@@ -2040,6 +2084,91 @@ function boot() {
     if (sv.match && sv.match.active && S.teams[sv.match.turnIdx] && !sv.match.ended) { S.match = Object.assign({}, sv.match, { pendingEnd: null }); $('#clockBox').classList.remove('hidden'); $('#standingsBtn').classList.remove('hidden'); refreshClocks(); }
   }
   renderLobby();
+}
+
+/* =====================================================================
+   TOUCH CONTROLS — swipe, floating joystick and on-screen action buttons
+   A game opts in with a `touch` block:
+     touch: { swipe: { left, right, up, down, tap }, joy: { dir(list) }, btns: { <control id>: { side:'l'|'r', round, sm, bar } } }
+   Controls listed in `btns` stay as buttons (floating over the game, or in the bar when `bar` is set); every other control is replaced by touch.
+   Keyboard and mouse keep working exactly as before.
+   ===================================================================== */
+const TCH = { on: false, forced: /[?&]touch=1/.test(location.search), cfg: null, id: null, ox: 0, oy: 0, t0: 0, fired: false, axis: '', dirs: [], key: '' };
+const touchOn = () => TCH.on;
+const SWIPE_PX = 22, TAP_PX = 12;
+
+function touchInit() {
+  TCH.on = TCH.forced || !!(window.matchMedia && matchMedia('(pointer:coarse)').matches);
+  document.body.classList.toggle('touch', TCH.on);
+  window.addEventListener('pointerdown', e => {                 // a phone-sized laptop or a hybrid: switch to touch controls on the first touch
+    if (e.pointerType !== 'touch' || TCH.on) return;
+    TCH.on = true; document.body.classList.add('touch');
+    const g = GAMES[S.game]; if (S.view === 'arena' && g) buildControls(g);
+  }, true);
+}
+function touchLayer() { return $('#tlayer'); }
+function touchReset(cfg) {                                       // called every time a game's controls are (re)built
+  TCH.cfg = cfg || null; TCH.id = null; TCH.dirs = []; TCH.key = ''; TCH.fired = false;
+  const L = touchLayer(); if (!L) return;
+  L.innerHTML = '<div class="tdock l"></div><div class="tdock r"></div><div class="tjoy hidden"><i></i></div>';
+  L.classList.toggle('hidden', !cfg);
+}
+const touchDock = side => { const L = touchLayer(); return L && L.querySelector('.tdock.' + (side === 'l' ? 'l' : 'r')); };
+
+function touchCancel() {                                         // a question opened, the round paused or ended: let go of everything
+  const c = TCH.cfg; TCH.id = null; TCH.fired = false; TCH.axis = '';
+  if (c && c.joy && TCH.dirs.length) c.joy.dir([]);
+  TCH.dirs = []; TCH.key = '';
+  const j = touchLayer() && touchLayer().querySelector('.tjoy'); if (j) j.classList.add('hidden');
+}
+function touchHandles(e) { const c = TCH.cfg; return !!(c && (c.swipe || c.joy) && (e.pointerType !== 'mouse' || TCH.forced)); }
+
+/* returns true when the touch layer consumed the event (so the game's own pointer handler is skipped) */
+function touchPtr(type, e) {
+  if (!touchHandles(e)) return false;
+  const c = TCH.cfg, L = touchLayer(), lr = L.getBoundingClientRect(), x = e.clientX - lr.left, y = e.clientY - lr.top;
+  const live = S.round === 'running' && !Qm.active;
+  if (type === 'down') {
+    if (!live || TCH.id !== null) return true;
+    TCH.id = e.pointerId; TCH.ox = x; TCH.oy = y; TCH.t0 = performance.now(); TCH.fired = false; TCH.axis = '';
+    if (c.joy) { const j = L.querySelector('.tjoy'), R = joyR(lr); j.style.cssText = `width:${R * 2}px;height:${R * 2}px;left:${x - R}px;top:${y - R}px`; j.firstChild.style.cssText = `width:${R * 1.05}px;height:${R * 1.05}px;transform:translate(0,0)`; j.classList.remove('hidden'); }
+    return true;
+  }
+  if (e.pointerId !== TCH.id) return true;
+  if (type === 'move') {
+    if (!live) return true;
+    const dx = x - TCH.ox, dy = y - TCH.oy;
+    if (c.swipe) {
+      const ax = Math.abs(dx), ay = Math.abs(dy);
+      if (Math.max(ax, ay) >= SWIPE_PX) {
+        const s = c.swipe;
+        if (ax >= ay) { (dx < 0 ? s.left : s.right) && (dx < 0 ? s.left : s.right)(); } else { (dy < 0 ? s.up : s.down) && (dy < 0 ? s.up : s.down)(); }
+        TCH.fired = true; TCH.ox = x; TCH.oy = y;                 // measure the next swipe from here, so quick repeated swipes all count
+      }
+    }
+    if (c.joy) joyMove(dx, dy, lr);
+    return true;
+  }
+  /* up / cancel */
+  const dx = x - TCH.ox, dy = y - TCH.oy, wasTap = !TCH.fired && Math.hypot(dx, dy) < TAP_PX && performance.now() - TCH.t0 < 450;
+  const sw = c.swipe; touchCancel();
+  if (type === 'up' && wasTap && sw && sw.tap && S.round === 'running' && !Qm.active) sw.tap(x, y);
+  return true;
+}
+const joyR = lr => clamp(Math.min(lr.width, lr.height) * 0.17, 34, 58);
+function joyMove(dx, dy, lr) {
+  const R = joyR(lr), d = Math.hypot(dx, dy), dead = R * 0.34, ax = Math.abs(dx), ay = Math.abs(dy);
+  const j = touchLayer().querySelector('.tjoy'), k = d > R ? R / d : 1;
+  if (j && j.firstChild) j.firstChild.style.transform = `translate(${dx * k}px,${dy * k}px)`;
+  let dirs = [];
+  if (d >= dead) {
+    if (!TCH.axis) TCH.axis = ax >= ay ? 'h' : 'v';
+    else if (TCH.axis === 'h' && ay > ax * 1.3) TCH.axis = 'v'; else if (TCH.axis === 'v' && ax > ay * 1.3) TCH.axis = 'h';
+    const h = dx < 0 ? 'left' : 'right', v = dy < 0 ? 'up' : 'down';
+    dirs = TCH.axis === 'h' ? [h] : [v];
+    const second = TCH.axis === 'h' ? ay : ax; if (second >= dead * 0.75) dirs.push(TCH.axis === 'h' ? v : h);     // a diagonal: if the first way is a wall, try the other one
+  } else TCH.axis = '';
+  const key = dirs.join(); if (key !== TCH.key) { TCH.key = key; TCH.dirs = dirs; TCH.cfg.joy.dir(dirs); }
 }
 
 /* =====================================================================
@@ -2179,6 +2308,9 @@ function chip(g, text, x, y, o = {}) {
     how: 'Change lane with the arrow keys or A / D. Jump with the up arrow or Space. On a phone tap the left, middle or right part of the screen. Steer into the gate that answers the question. When a gate question appears, time slows down for 10 seconds.',
     summary: 'You are an osteoblast running through the medullary canal. Calcium is worth +10, collagen heals you, and every question gate that you answer correctly is worth +50 points multiplied by your streak.',
     keys: ['<kbd>&larr; &rarr;</kbd> change lane', '<kbd>&uarr;</kbd> or <kbd>Space</kbd> jump', 'Phone: tap sides = lane, tap middle = jump'],
+    thow: 'Swipe left or right to change lane. Swipe up, tap the screen or press the round JUMP button to jump. Steer into the gate that answers the question. When a gate question appears, time slows down for 10 seconds.',
+    tkeys: ['Swipe left / right = change lane', 'Swipe up, tap, or the JUMP button = jump', 'Steer into the right answer gate'],
+    touch: { swipe: { left: () => lane(-1), right: () => lane(1), up: () => jump(), tap: () => jump() }, btns: { j: { side: 'r', round: true } } },
     note: 'The diaphysis is the main shaft of bone. Its centre, the medullary canal, is hollow, which decreases the weight of the bone, and it holds marrow and the passage for nutrient arteries.',
     controls: [
       { id: 'l', html: '&larr; Left lane', cls: 'btn-soft', down: () => lane(-1) },
@@ -2417,11 +2549,11 @@ function chip(g, text, x, y, o = {}) {
       if (gate.cool > 0) { Sound.play('bad'); FX.pop('Locked ' + Math.ceil(gate.cool) + 's', pos(to).x, pos(to).y - M.cell * 0.4, C.red, 13); return; }
       askGate(to, gate); return;
     }
-    startMove(to);
+    startMove(to); return true;
   }
   function askGate(n, gate) {
     askModal({
-      badge: 'Haversian canal gate', reward: 'Base +45 points', limit: 20,
+      badge: 'Haversian canal gate', reward: 'Base +45 points',
       onDone(res) {
         if (res.correct) { gate.open = true; const p = pos(n); return awardAnswer(45, res, { x: p.x, y: p.y - M.cell * 0.4 }); }
         gate.cool = 4; return 0;
@@ -2435,7 +2567,7 @@ function chip(g, text, x, y, o = {}) {
     const nu = M.nutri.get(P.n);
     if (nu && !nu.used) {
       nu.used = true;
-      askModal({ badge: 'Nutrient checkpoint', reward: 'Base +35 points', limit: 18, onDone(res) { return res.correct ? awardAnswer(35, res, { x: p.x, y: p.y - M.cell * 0.4 }) : 0; } });
+      askModal({ badge: 'Nutrient checkpoint', reward: 'Base +35 points', onDone(res) { return res.correct ? awardAnswer(35, res, { x: p.x, y: p.y - M.cell * 0.4 }) : 0; } });
     }
     if (P.n === M.exit) {
       const bonus = 100 + 10 * (M.lives - 1);
@@ -2463,7 +2595,7 @@ function chip(g, text, x, y, o = {}) {
   }
 
   GAMES.maze = {
-    key: 'maze', name: 'Canaliculi Maze', tag: 'Osteocyte Escape',
+    key: 'maze', _dbg: () => M, name: 'Canaliculi Maze', tag: 'Osteocyte Escape',
     icon: '<svg viewBox="0 0 36 36" fill="none"><rect x="6" y="6" width="24" height="24" rx="5" stroke="currentColor" stroke-width="2.5"/><path d="M6 15H20V24H29" stroke="#EA580C" stroke-width="2.5" stroke-linecap="round"/><circle cx="12" cy="11" r="2.5" fill="#0284C7"/><circle cx="25" cy="25" r="2.5" fill="#16A34A"/></svg>',
     blurb: 'Guide an osteocyte through a new lacuna and canaliculi network every level. Unlock Haversian gates with questions, grab calcium and escape to the periosteum before the osteoclasts catch you.',
     feats: ['New maze every level', 'Hunting osteoclasts', 'Question gates'],
@@ -2471,6 +2603,9 @@ function chip(g, text, x, y, o = {}) {
     summary: 'You are an osteocyte inside a lacuna. Swim through the canaliculi, answer the Haversian gate questions (+45), answer optional nutrient checkpoints (+35), collect calcium (+5) and reach the green periosteum exit (+100). You have 3 membrane hearts.',
     keys: ['<kbd>&larr; &uarr; &darr; &rarr;</kbd> or <kbd>W A S D</kbd> move', 'Hold a key to keep going', 'Walk into a gate to answer'],
     note: 'Osteocytes are mature bone cells located within the lacunae. They communicate with one another via the canaliculi that connect the lacunae to one another.',
+    thow: 'Put your thumb anywhere on the maze and drag: a joystick appears under it. Keep dragging to keep moving. Walk into a locked gate to answer its question. Osteoclasts hunt you when you are close.',
+    tkeys: ['Touch and drag anywhere = joystick', 'Let go to stop', 'Walk into a gate to answer'],
+    touch: { joy: { dir: d => { M.joy = d; } }, btns: {} },
     controls: [
       { id: 'u', html: '&uarr; Up', cls: 'btn-primary', down: () => { M.btn = 'up'; }, up: () => { if (M.btn === 'up') M.btn = null; } },
       { id: 'd', html: '&darr; Down', cls: 'btn-primary', down: () => { M.btn = 'down'; }, up: () => { if (M.btn === 'down') M.btn = null; } },
@@ -2478,7 +2613,7 @@ function chip(g, text, x, y, o = {}) {
       { id: 'r', html: 'Right &rarr;', cls: 'btn-soft', down: () => { M.btn = 'right'; }, up: () => { if (M.btn === 'right') M.btn = null; } }
     ],
     init() {
-      M = { level: 1, lives: 3, btn: null, last: null };
+      M = { level: 1, lives: 3, btn: null, last: null, joy: [] };
       setBanner('Osteocyte micro-network escape', 'Guide the blue osteocyte from its lacuna (bottom left) to the green periosteum exit (top right).', ''); setStrip(null);
       newLevel(); updateStatus();
     },
@@ -2491,7 +2626,10 @@ function chip(g, text, x, y, o = {}) {
       const keyMap = { arrowleft: 'left', a: 'left', arrowright: 'right', d: 'right', arrowup: 'up', w: 'up', arrowdown: 'down', s: 'down' };
       let want = M.btn; if (!want) { if (M.last && keysDown.has(M.last)) want = keyMap[M.last]; else { for (const k of keysDown) if (keyMap[k]) { want = keyMap[k]; break; } } }
       if (P.moving) { P.t += dt / 0.13; if (P.t >= 1) { arrive(); if (S.round !== 'running' || Qm.active) return; } }
-      if (!P.moving && want && !Qm.active) tryMove(dirs[want][0], dirs[want][1]);
+      if (!P.moving && !Qm.active) {
+        if (want) tryMove(dirs[want][0], dirs[want][1]);
+        else if (M.joy && M.joy.length) for (const w of M.joy) { if (tryMove(dirs[w][0], dirs[w][1]) || Qm.active) break; }      // joystick: a diagonal tries the second way when the first is a wall
+      }
       /* osteoclasts */
       const locked = new Set([...M.gates].filter(([n, g]) => !g.open).map(([n]) => n)), moveT = Math.max(0.34, 0.62 - M.level * 0.03);
       M.clasts.forEach(c => {
@@ -2636,6 +2774,9 @@ function chip(g, text, x, y, o = {}) {
     how: 'Move the mouse (or drag your finger) to aim and click or tap to shoot. Hold to keep firing. Keyboard: left and right arrows rotate, Space shoots. Shoot ONLY the osteoclast that carries the correct answer. Each new question slows time for 10 seconds.',
     summary: 'Each wave asks a question. Four osteoclasts crawl toward the growth plate, each carrying one answer. Hit the right one for +60 points (times your streak). Shooting a wrong carrier or letting one reach the plate damages it. Loose microfractures give +8.',
     keys: ['Mouse / finger: aim and shoot', '<kbd>&larr; &rarr;</kbd> rotate, <kbd>Space</kbd> shoot', 'Hold to keep firing'],
+    thow: 'Touch and drag to aim: the cannon turns to your finger and keeps firing while you hold. AUTO keeps it firing even when you let go, NEAREST shoots the closest target. Shoot ONLY the osteoclast that carries the correct answer. Each new question slows time for 10 seconds.',
+    tkeys: ['Drag your finger to aim', 'Hold to keep firing', 'AUTO / NEAREST buttons on the screen corners'],
+    touch: { btns: { auto: { side: 'l', sm: true }, near: { side: 'r', sm: true } } },
     note: 'In growing bone the epiphysis is cartilaginous and is called the epiphyseal plate. Longitudinal growth occurs here through the manufacturing of new bone. Osteoclasts break down and absorb old bone tissue.',
     controls: [
       { id: 'auto', html: 'Auto-fire: Off', cls: 'btn-soft', click: () => { D.auto = !D.auto; ctl('auto').innerHTML = 'Auto-fire: ' + (D.auto ? 'On' : 'Off'); } },
@@ -2823,6 +2964,9 @@ function chip(g, text, x, y, o = {}) {
     how: 'Click, tap or press Space to drop the swinging strut. Overhang is trimmed away, so line it up with the block below. Every 4th floor a load-test question appears, and you can also start one yourself with the Axial load test button.',
     summary: 'Drop each swinging strut onto the tower. Anything that overhangs is cut off and the next strut gets narrower. Perfect drops rebuild width and stability. Every 4th floor a load-test question appears: a right answer gives +60 points and +20 stability, a wrong one cracks the tower (-25).',
     keys: ['<kbd>Space</kbd> / click / tap: drop strut', '<kbd>L</kbd>: axial load test', 'Land it centred for a combo'],
+    thow: 'Tap anywhere on the screen to drop the swinging strut. Overhang is trimmed away, so line it up with the block below. Every 4th floor a load-test question appears, and you can also start one yourself with the load test button.',
+    tkeys: ['Tap anywhere: drop strut', 'Load test button (bottom right)', 'Land it centred for a combo'],
+    touch: { btns: { load: { side: 'r', sm: true } } },
     note: 'Cancellous bone is the porous, spongy inside portion made of trabeculae. Compact bone forms the dense outer shell. By composition, bone is about one third organic and two thirds inorganic.',
     controls: [
       { id: 'drop', html: 'Drop strut', cls: 'btn-primary', down: () => drop() },
@@ -3136,6 +3280,9 @@ function chip(g, text, x, y, o = {}) {
     how: 'Move the mouse (or drag your finger) to sweep the scanner beam. Click or tap the structure that is named at the top. A right click gives +5 seconds, a wrong one costs 5 seconds. Use Clinical consult for a bonus question.',
     summary: 'You have 60 seconds of scan time. A structure from the notes is named at the top. Sweep the beam over the radiograph and click it. Correct: points and +5 s. Wrong: -5 s. The plate switches between a long bone and an osteon after 3 finds.',
     keys: ['Mouse / drag: move beam', 'Click or tap: select structure', '<kbd>C</kbd>: clinical consult', '<kbd>N</kbd>: next plate'],
+    thow: 'Drag your finger to sweep the scanner beam, then lift it (or tap) on the structure that is named at the top. A right answer gives +5 seconds, a wrong one costs 5 seconds. Use the Consult button for a bonus question.',
+    tkeys: ['Drag: move the beam', 'Lift your finger on the structure to select it', 'Consult / Plate buttons on the bottom corners'],
+    touch: { btns: { switch: { side: 'l', sm: true }, consult: { side: 'r', sm: true } } },
     note: 'A long bone has epiphyses, an epiphyseal plate in growing bone, metaphyses and a diaphysis. Compact bone is the dense shell, cancellous bone is the spongy inside, and the medullary canal holds marrow. An osteon is a cylinder of lamellae around a Haversian canal, with osteocytes in lacunae linked by canaliculi.',
     controls: [
       { id: 'consult', html: 'Clinical consult', cls: 'btn-primary', extra: 'cd', click: () => consult() },
@@ -3295,9 +3442,12 @@ function chip(g, text, x, y, o = {}) {
     how: 'Pick a cell with 1, 2 or 3 (or tap its button), choose a lane with the arrow keys (or tap a lane) and press Space to deploy. Calcium grows over time and with every kill. Use Calcium harvest to answer a question for +50 calcium.',
     summary: 'Osteoblasts (builders), collagen shields (tanks) and osteocyte networks (healers) march right. Osteoclasts march left. Kills give calcium and +8 points. Every cell of yours that reaches the resorption front damages it (+30 points). If 4 osteoclasts reach your matrix, you lose.',
     keys: ['<kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd>: choose cell', '<kbd>&uarr;</kbd> <kbd>&darr;</kbd> lane, <kbd>Space</kbd> deploy', 'Tap a lane to deploy', '<kbd>H</kbd>: calcium harvest'],
+    thow: 'Tap a cell card to choose it, then tap a lane to deploy it. Or drag a card straight onto a lane. Calcium grows over time and with every kill. Use Calcium harvest to answer a question for +50 calcium.',
+    tkeys: ['Tap a card, then tap a lane', 'Or drag a card onto a lane', 'Calcium harvest button'],
+    touch: { btns: { blast: { bar: true }, shield: { bar: true }, cyte: { bar: true }, harv: { bar: true } } },
     note: 'Osteoblasts form new bone, osteoclasts break down and absorb old bone tissue, and osteocytes are mature bone cells inside lacunae that communicate through canaliculi. Collagen is the organic part of the matrix, minerals the inorganic part.',
     controls: [
-      ...KEYORDER.map((k, i) => ({ id: k, html: `<b>${i + 1}. ${UNITS[k].name}</b><span class="cost">${UNITS[k].cost} Ca · ${UNITS[k].desc}</span>`, cls: 'btn-soft unitbtn', click: () => { D.sel = k; Sound.play('click'); } })),
+      ...KEYORDER.map((k, i) => ({ id: k, html: `<b>${i + 1}. ${UNITS[k].name}</b><span class="cost">${UNITS[k].cost} Ca · ${UNITS[k].desc}</span>`, cls: 'btn-soft unitbtn', down: () => { D.sel = k; Sound.play('click'); }, drag: p => { const i = Math.floor((p.y - TOP()) / laneH()); if (i >= 0 && i < 3) { D.lane = i; deploy(i); } }, dragMove: p => { if (!D) return; const i = p ? Math.floor((p.y - TOP()) / laneH()) : -1; D.hover = i >= 0 && i < 3 ? i : -1; } })),
       { id: 'dep', html: 'Deploy', cls: 'btn-primary', down: () => deploy() },
       { id: 'harv', html: 'Calcium harvest', cls: 'btn-ghost', extra: 'cd', click: () => harvest() }
     ],
@@ -3534,28 +3684,33 @@ class MQ {
 
 /* ------------------------------------------------------------ the room engine (runs in the host's browser; same rules as server.js) */
 function RoomEngine(init, hooks) {
-  const MAXP = 80, MAXT = 8, COUNTDOWN = 6000, GRACE = 3500, MINS = [3, 5, 10, 15, 20, 30], PRESENT = 10000;
+  const MAXT = MAX_TEAMS, MAXP = ROOM_MAX + 1, COUNTDOWN = 6000, GRACE = 3500, MINS = [3, 5, 10, 15, 20, 30], PRESENT = 10000;
   const now = () => Date.now();
   const cleanS = (s, n) => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, n);
-  const room = { code: init.code, hostKey: init.hostKey, phase: 'lobby', minutes: MINS.includes(+init.minutes) ? +init.minutes : 10, teamMode: init.teamMode === 'avg' ? 'avg' : 'sum', startsAt: 0, endsAt: 0, teams: [], players: new Map(), hostPid: null, v: now(), timer: 0, lastFlush: 0, dirty: false, lastSave: 0 };
+  const room = { code: init.code, hostKey: init.hostKey, phase: 'lobby', minutes: MINS.includes(+init.minutes) ? +init.minutes : 10, teamMode: init.teamMode === 'avg' ? 'avg' : 'sum', teamSize: TEAM_SIZES.includes(+init.teamSize) ? +init.teamSize : DEF_TEAM_SIZE, startsAt: 0, endsAt: 0, teams: [], players: new Map(), hostPid: null, v: now(), timer: 0, lastFlush: 0, dirty: false, lastSave: 0 };
   const seen = new Map();
   if (init.state) {
     const s = init.state;
-    Object.assign(room, { phase: s.phase, minutes: s.minutes, teamMode: s.teamMode, startsAt: s.startsAt, endsAt: s.endsAt, teams: s.teams || [], hostPid: s.hostPid, v: Math.max(now(), (s.v || 0) + 1) });
+    Object.assign(room, { phase: s.phase, minutes: s.minutes, teamMode: s.teamMode, teamSize: TEAM_SIZES.includes(+s.teamSize) ? +s.teamSize : DEF_TEAM_SIZE, startsAt: s.startsAt, endsAt: s.endsAt, teams: s.teams || [], hostPid: s.hostPid, v: Math.max(now(), (s.v || 0) + 1) });
     (s.players || []).forEach(p => { p.lastSeen = now(); room.players.set(p.id, p); });
   }
   const blankPer = () => { const o = {}; GKEYS.forEach(g => { o[g] = 0; }); return o; };
   const ok = o => ({ status: 200, json: Object.assign({ ok: true }, o || {}) });
   const fail = (status, msg) => ({ status, json: { ok: false, error: msg } });
   function snapshot() {
+    const lean = room.phase !== 'ended' && room.players.size > 40;          // big rooms: the per-game split is only needed on the final screen, so leave it out of the live updates
     return {
-      code: room.code, phase: room.phase, minutes: room.minutes, teamMode: room.teamMode, now: now(), startsAt: room.startsAt, endsAt: room.endsAt, hostPid: room.hostPid, v: ++room.v,
+      code: room.code, phase: room.phase, minutes: room.minutes, teamMode: room.teamMode, teamSize: room.teamSize, now: now(), startsAt: room.startsAt, endsAt: room.endsAt, hostPid: room.hostPid, v: ++room.v,
       teams: room.teams.map(t => ({ id: t.id, name: t.name, ci: t.ci })),
-      players: [...room.players.values()].map(p => ({ id: p.id, name: p.name, team: p.teamId, score: p.score, per: p.per, a: p.answered, c: p.correct, b: p.best, on: (now() - p.lastSeen < PRESENT) ? 1 : 0, r: p.ready ? 1 : 0, g: p.game, h: p.host ? 1 : 0, s: p.spectator ? 1 : 0 }))
+      players: [...room.players.values()].map(p => ({ id: p.id, name: p.name, team: p.teamId, score: p.score, per: lean ? 0 : p.per, a: p.answered, c: p.correct, b: p.best, on: (now() - p.lastSeen < PRESENT) ? 1 : 0, r: p.ready ? 1 : 0, g: lean ? 0 : p.game, h: p.host ? 1 : 0, s: p.spectator ? 1 : 0 }))
     };
   }
   function flush() { clearTimeout(room.timer); room.timer = 0; room.lastFlush = now(); room.dirty = true; hooks.snap(snapshot()); }
-  function schedule(delay) { if (room.timer) return; room.timer = setTimeout(flush, delay || 450); }
+  function schedule(delay) { if (room.timer) return; room.timer = setTimeout(flush, Math.max(delay || 450, Math.min(4500, room.players.size * 11))); }   // the bigger the room, the slower the updates
+  function flushSoon() { if (room.players.size <= 30) flush(); else schedule(300); }                                                          // a burst of joins becomes one update
+  const members = id => { let n = 0; room.players.forEach(p => { if (!p.spectator && p.teamId === id) n++; }); return n; };
+  function fullMsg(t) { return 'Team "' + t.name + '" is full (' + room.teamSize + ' player' + (room.teamSize === 1 ? '' : 's') + '). Pick another team or create a new one.'; }
+  const playerCount = () => { let n = 0; room.players.forEach(p => { if (!p.spectator) n++; }); return n; };
   function pruneTeams() { if (room.phase !== 'lobby') return; room.teams = room.teams.filter(t => [...room.players.values()].some(p => p.teamId === t.id)); }
   function pickColor() { const used = room.teams.map(t => t.ci); for (let i = 0; i < MAXT; i++) if (!used.includes(i)) return i; return 0; }
   function addTeam(name) {
@@ -3582,19 +3737,25 @@ function RoomEngine(init, hooks) {
       let p = auth(body);
       if (p) { p.lastSeen = now(); return ok({ pid: p.id, token: p.token, host: p.host, snap: snapshot() }); }
       if (body.pid) return fail(410, 'Your session in this room has ended. Join again.');
-      if (room.players.size >= MAXP) return fail(403, 'This room is full.');
       const name = cleanS(body.name, 18); if (!name) return fail(400, 'Please type your name.');
       const isHostKey = !!(body.hostKey && body.hostKey === room.hostKey), spectator = !!(body.spectator && isHostKey);
+      if (!spectator && playerCount() >= ROOM_MAX) return fail(403, 'This room is full (' + ROOM_MAX + ' players).');
+      if (room.players.size >= MAXP) return fail(403, 'This room is full.');
+      const pname = uniqueName(name);
       let team = null, existing = false;
-      if (!spectator) {
+      if (!spectator && room.teamSize === 1) {                // one player per team: every player is their own team, named after them
+        let tn = pname, k = 2; while (room.teams.some(t => t.name.toLowerCase() === tn.toLowerCase())) tn = pname.slice(0, 18) + ' ' + k++;
+        team = { id: 't' + rhex(3), name: tn, ci: pickColor() }; room.teams.push(team);
+      } else if (!spectator) {
         if (body.teamId) team = room.teams.find(t => t.id === body.teamId);
         else if (body.newTeam) { const r = addTeam(body.newTeam); if (r.err) return fail(400, r.err); team = r.team; existing = !!r.existing; }
         if (!team) return fail(400, 'Pick a team or create one.');
+        if (members(team.id) >= room.teamSize) { pruneTeams(); return fail(409, fullMsg(team)); }
       }
-      p = { id: 'p' + rhex(3), token: rhex(12), name: uniqueName(name), teamId: team ? team.id : null, score: 0, per: blankPer(), answered: 0, correct: 0, best: 0, ready: false, game: 'runner', spectator, host: false, lastSeen: now(), lastScoreAt: 0 };
+      p = { id: 'p' + rhex(3), token: rhex(12), name: pname, teamId: team ? team.id : null, score: 0, per: blankPer(), answered: 0, correct: 0, best: 0, ready: false, game: 'runner', spectator, host: false, lastSeen: now(), lastScoreAt: 0 };
       room.players.set(p.id, p);
       if (isHostKey) { const old = room.players.get(room.hostPid); if (old) old.host = false; p.host = true; room.hostPid = p.id; }
-      flush();
+      flushSoon();
       return ok({ pid: p.id, token: p.token, host: p.host, existingTeam: existing, snap: snapshot() });
     }
     const me = auth(body); if (!me) return fail(410, 'Your session in this room has ended. Join again.');
@@ -3603,11 +3764,13 @@ function RoomEngine(init, hooks) {
     if (route === 'team') {
       if (room.phase !== 'lobby') return fail(409, 'Teams are locked while a match is running.');
       if (me.spectator) return fail(409, 'Spectators do not have a team.');
+      if (room.teamSize === 1) return fail(409, 'In this room every player is their own team.');
       let team = null, existing = false;
       if (body.teamId) team = room.teams.find(t => t.id === body.teamId);
       else if (body.newTeam) { const r = addTeam(body.newTeam); if (r.err) return fail(400, r.err); team = r.team; existing = !!r.existing; }
       if (!team) return fail(400, 'Pick a team or create one.');
-      me.teamId = team.id; pruneTeams(); flush(); return ok({ existingTeam: existing });
+      if (me.teamId !== team.id && members(team.id) >= room.teamSize) { pruneTeams(); return fail(409, fullMsg(team)); }
+      me.teamId = team.id; pruneTeams(); flushSoon(); return ok({ existingTeam: existing });
     }
     if (route === 'ready') {
       if (room.phase === 'lobby') { me.ready = !!body.ready; if (GKEYS.includes(body.game)) me.game = body.game; schedule(150); }
@@ -3628,7 +3791,7 @@ function RoomEngine(init, hooks) {
     if (route === 'leave') {
       if (me.host) { close(); return ok(); }                  // the host's phone IS the room: leaving closes it
       if (room.phase === 'lobby') room.players.delete(me.id); else me.lastSeen = 0;
-      pruneTeams(); flush(); return ok();
+      pruneTeams(); flushSoon(); return ok();
     }
     if (route === 'host') {
       if (!me.host) return fail(403, 'Only the host can do that.');
@@ -3637,6 +3800,11 @@ function RoomEngine(init, hooks) {
         if (room.phase !== 'lobby') return fail(409, 'Settings are locked after the match starts.');
         if (MINS.includes(+body.minutes)) room.minutes = +body.minutes;
         if (body.teamMode === 'sum' || body.teamMode === 'avg') room.teamMode = body.teamMode;
+        if (body.teamSize !== undefined) {
+          const n = +body.teamSize; if (!TEAM_SIZES.includes(n)) return fail(400, 'Pick a team size from the list.');
+          const big = room.teams.filter(t => members(t.id) > n); if (big.length) return fail(409, 'Team "' + big[0].name + '" already has ' + members(big[0].id) + ' players. Ask them to switch teams first, or pick a bigger size.');
+          room.teamSize = n;
+        }
         flush(); return ok();
       }
       if (act === 'start') {
@@ -3656,7 +3824,7 @@ function RoomEngine(init, hooks) {
       if (act === 'kick') {
         const v = room.players.get(String(body.target || ''));
         if (!v || v.id === me.id) return fail(400, 'Cannot remove that player.');
-        hooks.ev({ t: 'kicked', pid: v.id }); room.players.delete(v.id); pruneTeams(); flush(); return ok();
+        hooks.ev({ t: 'kicked', pid: v.id }); room.players.delete(v.id); pruneTeams(); flushSoon(); return ok();
       }
       if (act === 'close') { close(); return ok(); }
       return fail(400, 'Unknown action');
@@ -3676,12 +3844,13 @@ function RoomEngine(init, hooks) {
     seen.forEach((v, k) => { if (t - v.t > 60000) seen.delete(k); });
     if (room.dirty && t - room.lastSave > 1500) { room.dirty = false; room.lastSave = t; hooks.save(serialize()); }
   }
-  function serialize() { return { code: room.code, hostKey: room.hostKey, phase: room.phase, minutes: room.minutes, teamMode: room.teamMode, startsAt: room.startsAt, endsAt: room.endsAt, teams: room.teams, hostPid: room.hostPid, v: room.v, players: [...room.players.values()] }; }
+  function serialize() { return { code: room.code, hostKey: room.hostKey, phase: room.phase, minutes: room.minutes, teamMode: room.teamMode, teamSize: room.teamSize, startsAt: room.startsAt, endsAt: room.endsAt, teams: room.teams, hostPid: room.hostPid, v: room.v, players: [...room.players.values()] }; }
   function close() { clearTimeout(room.timer); hooks.close(); }
   return { room, handle, request, snapshot, tick, flush, info, serialize, close };
 }
 function infoFromSnap(s) {
-  return { ok: true, code: s.code, phase: s.phase, minutes: s.minutes, teamMode: s.teamMode, players: s.players.length, teams: s.teams.map(t => ({ id: t.id, name: t.name, ci: t.ci, n: s.players.filter(p => p.team === t.id).length })) };
+  const cnt = {}; s.players.forEach(p => { if (!p.s && p.team) cnt[p.team] = (cnt[p.team] || 0) + 1; });
+  return { ok: true, code: s.code, phase: s.phase, minutes: s.minutes, teamMode: s.teamMode, size: s.teamSize || DEF_TEAM_SIZE, players: s.players.length, teams: s.teams.map(t => ({ id: t.id, name: t.name, ci: t.ci, n: cnt[t.id] || 0 })) };
 }
 
 /* ------------------------------------------------------------ relay glue: create / join / request / watch */
@@ -3719,7 +3888,7 @@ async function relayCreate(body) {
     for (let k = 0; k < 6 && !code; k++) { const c = RELAY_BROKERS[i].id + rcode4(); if (!(await relayTopicUsed(mq, c))) code = c; }
     if (!code) { mq.stop(); continue; }
     const hostKey = rhex(12);
-    startHost(mq, i, { code, hostKey, minutes: body.minutes, teamMode: body.teamMode });
+    startHost(mq, i, { code, hostKey, minutes: body.minutes, teamMode: body.teamMode, teamSize: body.teamSize });
     return { ok: true, status: 200, code, hostKey };
   }
   return { ok: false, status: 0, error: R_NOCONN };
@@ -4577,7 +4746,7 @@ function pwaInit() { pwaRegister(); pwaRender(); setInterval(() => { if (gbLobby
 const L = {
   api: null, code: '', pid: '', token: '', hostKey: '', name: '', snap: null, off: 0, offs: [], es: null, screen: 'none',
   playing: false, finished: false, game: 'runner', ready: false, dirty: false, lastSent: 0, closed: false, switching: false,
-  form: { minutes: 10, teamMode: 'sum', role: 'play' }, join: { code: '', name: '', teams: null, hostKey: '' }, rt: 0, tries: 0, relay: false, relayName: '', probing: false, lastV: 0
+  form: { minutes: 10, teamMode: 'sum', teamSize: DEF_TEAM_SIZE, role: 'play' }, join: { code: '', name: '', teams: null, hostKey: '' }, rt: 0, tries: 0, relay: false, relayName: '', probing: false, lastV: 0
 };
 const LKEY = 'kin2-live-session', LNAME = 'kin2-live-name';
 const tcol = ci => TEAM_COLORS[ci] || '#64748B';
@@ -4662,25 +4831,34 @@ function liveBoard() {
     return { id: p.id, name: p.name, team: p.team, score: sc, a, c, b, per, on: p.on, ready: p.r, host: p.h, me };
   });
   const acc = p => (p.a ? p.c / p.a : 0);
+  const byTeam = new Map(); players.forEach(p => { let a = byTeam.get(p.team); if (!a) byTeam.set(p.team, a = []); a.push(p); });
   const teams = s.teams.map(t => {
-    const m = players.filter(p => p.team === t.id).sort((x, y) => y.score - x.score);
+    const m = (byTeam.get(t.id) || []).slice().sort((x, y) => y.score - x.score);
     const sum = m.reduce((x, p) => x + p.score, 0), n = m.length;
     const per = {}; GKEYS.forEach(k => { const v = m.reduce((x, p) => x + ((p.per && p.per[k]) || 0), 0); per[k] = Math.round(s.teamMode === 'avg' && n ? v / n : v); });
     return { id: t.id, name: t.name, ci: t.ci, members: m, n, sum, score: Math.round(s.teamMode === 'avg' && n ? sum / n : sum), per, a: m.reduce((x, p) => x + p.a, 0), c: m.reduce((x, p) => x + p.c, 0) };
   }).filter(t => t.n > 0).sort((x, y) => y.score - x.score || y.sum - x.sum);
   teams.forEach((t, i) => { t.rank = i + 1; });
   players.sort((x, y) => y.score - x.score || acc(y) - acc(x));
-  players.forEach((p, i) => { p.rank = i + 1; const t = teams.find(q => q.id === p.team); p.tname = t ? t.name : ''; p.ci = t ? t.ci : 0; });
+  const tById = new Map(teams.map(t => [t.id, t]));
+  players.forEach((p, i) => { p.rank = i + 1; const t = tById.get(p.team); p.tname = t ? t.name : ''; p.ci = t ? t.ci : 0; });
   const me = players.find(p => p.me) || null;
-  return { teams, players, me, myTeam: me ? teams.find(t => t.id === me.team) : null, mode: s.teamMode };
+  return { teams, players, me, myTeam: me ? tById.get(me.team) || null : null, mode: s.teamMode };
 }
 
+const TEAM_VIEW = 12;                                          // big rooms (up to 400 teams): the live views show the top teams plus yours, the final table lists everyone
+function teamView(B, n) {
+  if (B.teams.length <= n + 2) return { list: B.teams, more: 0 };
+  const list = B.teams.slice(0, n); if (B.myTeam && !list.includes(B.myTeam)) list.push(B.myTeam);
+  return { list, more: B.teams.length - list.length };
+}
 function boardHTML(B, o = {}) {
   if (!B) return '';
   const max = Math.max(1, ...B.teams.map(t => t.score));
-  const teams = B.teams.length ? B.teams.map(t => `<div class="brow ${B.myTeam && t.id === B.myTeam.id ? 'mine' : ''}"><div class="bhead"><span class="rk">#${t.rank}</span><span class="tdot" style="background:${tcol(t.ci)}"></span><b>${esc(t.name)}</b><span class="muted small">${t.n} player${t.n > 1 ? 's' : ''}</span><span class="pt tnum">${t.score}</span></div>
+  const tv = teamView(B, o.members ? 20 : TEAM_VIEW), moreLine = tv.more ? `<p class="small muted" style="text-align:center;font-weight:800;margin:8px 0 0">+ ${tv.more} more team${tv.more > 1 ? 's' : ''} (${B.teams.length} in total)</p>` : '';
+  const teams = B.teams.length ? tv.list.map(t => `<div class="brow ${B.myTeam && t.id === B.myTeam.id ? 'mine' : ''}"><div class="bhead"><span class="rk">#${t.rank}</span><span class="tdot" style="background:${tcol(t.ci)}"></span><b>${esc(t.name)}</b><span class="muted small">${t.n} player${t.n > 1 ? 's' : ''}</span><span class="pt tnum">${t.score}</span></div>
     <div class="bbar"><i style="width:${Math.max(2, Math.round(100 * t.score / max))}%;background:${tcol(t.ci)}"></i></div>
-    ${o.members ? `<div class="mem">${t.members.map(m => `<span class="${m.me ? 'me' : ''}${m.on ? '' : ' off'}">${esc(m.name)} <b class="tnum">${m.score}</b></span>`).join('')}</div>` : ''}</div>`).join('')
+    ${o.members ? `<div class="mem">${t.members.map(m => `<span class="${m.me ? 'me' : ''}${m.on ? '' : ' off'}">${esc(m.name)} <b class="tnum">${m.score}</b></span>`).join('')}</div>` : ''}</div>`).join('') + moreLine
     : '<p class="sub">No players yet.</p>';
   const top = B.players.slice(0, o.top || 8);
   if (B.me && !top.includes(B.me)) top.push(B.me);
@@ -4705,7 +4883,9 @@ function liveSide() {
     <div class="mstats"><div><small>Score</small><b class="tnum">${B.me.score}</b></div><div><small>Streak</small><b class="tnum">${t.streak}${m > 1 ? ' x' + m : ''}</b></div><div><small>Accuracy</small><b class="tnum">${acc}%</b></div></div>
     <div class="row between small" style="margin-top:10px;font-weight:800;color:var(--ink3)"><span>Match left <span id="turnClock" class="tnum">${fmt(liveLeft())}</span></span><span>Hints left: ${t.hints}</span></div>
     <div class="bar"><i id="turnBar" style="width:${clamp(100 * liveLeft() / liveTotalSec(), 0, 100)}%"></i></div>`;
-  $('#standList').innerHTML = B.teams.map(x => `<div class="srow ${B.myTeam && x.id === B.myTeam.id ? 'cur' : ''}"><span class="row" style="gap:8px;min-width:0"><span class="rk">#${x.rank}</span><span class="tdot" style="background:${tcol(x.ci)}"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.name)}</span></span><span class="pt tnum">${x.score}</span></div>`).join('')
+  const sv = teamView(B, 8);
+  $('#standList').innerHTML = sv.list.map(x => `<div class="srow ${B.myTeam && x.id === B.myTeam.id ? 'cur' : ''}"><span class="row" style="gap:8px;min-width:0"><span class="rk">#${x.rank}</span><span class="tdot" style="background:${tcol(x.ci)}"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.name)}</span></span><span class="pt tnum">${x.score}</span></div>`).join('')
+    + (sv.more ? `<div class="small muted" style="margin:2px">+ ${sv.more} more teams</div>` : '')
     + `<div class="small muted" style="font-weight:900;margin:6px 2px 0">Top players</div>` + B.players.slice(0, 4).map(p => `<div class="srow ${p.me ? 'cur' : ''}"><span class="row" style="gap:8px;min-width:0"><span class="rk">#${p.rank}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.name)}</span></span><span class="pt tnum">${p.score}</span></div>`).join('');
   $('#hudFloat').innerHTML = t.streak >= 2 ? `<span class="chip chip-solid">Streak ${t.streak} · x${m}</span>` : '';
 }
@@ -4733,6 +4913,8 @@ function tplCreate() {
   return `<div class="card pad lvcard appear">${backBtn('home')}
     <h2 class="h2 mt12">Create a live room</h2><p class="sub">You get a room code. Share it with your class and everyone joins from their own phone.</p>
     <div class="field mt16"><label>Match duration</label>${pills([5, 10, 15, 20], f.minutes, 'min', v => v + ' min')}</div>
+    <div class="field"><label>Players in each team</label>${pills(TEAM_SIZES, f.teamSize, 'ts', v => v === 1 ? '1 (solo)' : String(v))}
+      <p class="small muted mt8">${f.teamSize === 1 ? 'Everyone plays on their own: each player is their own team.' : 'A team can hold up to ' + f.teamSize + ' players. Teams may start with fewer.'} A room holds up to ${ROOM_MAX} players.</p></div>
     <div class="field"><label>How a team score is calculated</label>${pills(['sum', 'avg'], f.teamMode, 'tm', v => v === 'sum' ? 'Total of members' : 'Average per member')}
       <p class="small muted mt8">${f.teamMode === 'sum' ? 'Best when every team has the same number of players.' : 'Fair when teams have different sizes.'}</p></div>
     <div class="field"><label>Your role</label>${pills(['play', 'host'], f.role, 'role', v => v === 'play' ? 'I host and play' : 'Host only (big screen)')}</div>
@@ -4749,13 +4931,19 @@ function tplJoin() {
     <button class="btn btn-primary btn-lg btn-block" type="button" data-a="joinnext">Continue &rarr;</button></div>`;
 }
 function tplTeam() {
-  const j = L.join, teams = j.teams || [];
+  const j = L.join, size = j.size || DEF_TEAM_SIZE, mine = L.switching ? (myPlayer() || {}).team : null, all = j.teams || [], canNew = all.length < MAX_TEAMS;
+  const teams = all.slice().sort((x, y) => (x.n >= size && x.id !== mine) - (y.n >= size && y.id !== mine));      // teams with room first, full ones last
   return `<div class="card pad lvcard appear">${backBtn(L.switching ? 'cancelswitch' : 'tojoin')}
-    <h2 class="h2 mt12">Choose your team</h2><p class="sub">Room ${esc(j.code)} · ${esc(L.switching ? L.name : j.name)}. Pick a team to join or create a new one.</p>
-    <div class="teamlist mt16">${teams.length ? teams.map(t => `<button type="button" class="teamopt" data-a="pick" data-team="${esc(t.id)}"><span class="tdot" style="background:${tcol(t.ci)}"></span><b>${esc(t.name)}</b><span class="chip">${t.n} player${t.n === 1 ? '' : 's'}</span></button>`).join('') : '<div class="empty"><p class="h3">No teams yet</p><p class="sub">Create the first team below.</p></div>'}</div>
-    <div class="field mt16"><label for="lvTeam">Or create a new team</label><div class="row wrapx"><input id="lvTeam" class="input" maxlength="22" autocomplete="off" placeholder="For example: Cortical Builders"><button class="btn btn-primary" type="button" data-a="newteam">+ Create Team</button></div></div>
+    <h2 class="h2 mt12">Choose your team</h2><p class="sub">Room ${esc(j.code)} · ${esc(L.switching ? L.name : j.name)}. Pick a team to join or create a new one. A team holds up to ${size} players.</p>
+    ${teams.length > 10 ? '<input id="lvFind" class="input mt12" type="search" autocomplete="off" placeholder="Search teams">' : ''}
+    <div class="teamlist mt16">${teams.length ? teams.map(t => { const full = t.n >= size && t.id !== mine; return `<button type="button" class="teamopt ${full ? 'full' : ''}" data-a="pick" data-team="${esc(t.id)}" ${full ? 'disabled' : ''}><span class="tdot" style="background:${tcol(t.ci)}"></span><b>${esc(t.name)}</b><span class="chip ${full ? 'chip-full' : ''}">${full ? 'Full ' : ''}${t.n}/${size}</span></button>`; }).join('') : '<div class="empty"><p class="h3">No teams yet</p><p class="sub">Create the first team below.</p></div>'}</div>
+    <div class="field mt16"><label for="lvTeam">Or create a new team</label>${canNew ? `<div class="row wrapx"><input id="lvTeam" class="input" maxlength="22" autocomplete="off" placeholder="For example: Cortical Builders"><button class="btn btn-primary" type="button" data-a="newteam">+ Create Team</button></div>` : `<p class="small muted">This room already has ${MAX_TEAMS} teams. Join one of them.</p>`}</div>
     <p id="lvErr" class="err hidden"></p></div>`;
 }
+document.addEventListener('input', e => {                       // search box on the team list
+  if (!e.target || e.target.id !== 'lvFind') return;
+  const q = e.target.value.trim().toLowerCase(); $$('.teamopt').forEach(b => { b.style.display = !q || b.textContent.toLowerCase().includes(q) ? '' : 'none'; });
+});
 function tplWait() {
   const url = shareUrl();
   return `<div class="lvgrid appear">
@@ -4778,6 +4966,7 @@ function tplWait() {
       <div id="wHost" class="hostbox col" style="gap:12px">
         <h3 class="h3">Host controls</h3>
         <div><div class="small" style="font-weight:900;color:var(--ink);margin-bottom:6px">Match duration</div><div id="wMin"></div></div>
+        <div><div class="small" style="font-weight:900;color:var(--ink);margin-bottom:6px">Players per team</div><div id="wTs"></div></div>
         <div><div class="small" style="font-weight:900;color:var(--ink);margin-bottom:6px">Team score</div><div id="wTm"></div></div>
         <button id="wStart" class="btn btn-primary btn-lg btn-block" type="button" data-a="start">Start for everyone</button>
         <p id="wHostNote" class="small muted" style="text-align:center;font-weight:700"></p>
@@ -4831,23 +5020,28 @@ function updateWait() {
   const s = L.snap, B = liveBoard(); if (!s || L.screen !== 'wait') return;
   const me = myPlayer(); if (!me) return;
   const players = s.players, playing = players.filter(p => !p.s), spec = players.filter(p => p.s);
-  setIf('#wInfo', `<b>${s.minutes} minute match</b>Team score: ${s.teamMode === 'avg' ? 'average points per member' : 'total points of all members'}. Questions come only from Chapter 1.`);
-  setText('#wCount', String(playing.length));
-  const groups = s.teams.map(t => {
-    const m = playing.filter(p => p.team === t.id); if (!m.length) return '';
-    return `<div class="tgroup"><div class="tghead"><span class="tdot" style="background:${tcol(t.ci)}"></span><b>${esc(t.name)}</b><span class="muted small">${m.length}</span></div><div class="tgmem">${m.map(p => `<span class="pl ${p.id === L.pid ? 'me' : ''} ${p.on ? '' : 'off'}">${p.r ? '<i class="ok">&#10003;</i>' : ''}${esc(p.name)}${p.h ? ' <em>host</em>' : ''}${me.h && p.id !== L.pid ? `<button type="button" class="kick" data-a="kick" data-pid="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">&times;</button>` : ''}</span>`).join('')}</div></div>`;
-  }).join('');
+  setIf('#wInfo', `<b>${s.minutes} minute match</b>${(s.teamSize || DEF_TEAM_SIZE) === 1 ? 'Everyone plays alone.' : 'Up to ' + (s.teamSize || DEF_TEAM_SIZE) + ' players per team. Team score: ' + (s.teamMode === 'avg' ? 'average points per member' : 'total points of all members') + '.'} Questions come only from Chapter 1.`);
+  setText('#wCount', `${playing.length} / ${ROOM_MAX}`);
+  const size = s.teamSize || DEF_TEAM_SIZE, solo = size === 1;
+  const pchip = p => `<span class="pl ${p.id === L.pid ? 'me' : ''} ${p.on ? '' : 'off'}">${p.r ? '<i class="ok">&#10003;</i>' : ''}${esc(p.name)}${p.h ? ' <em>host</em>' : ''}${me.h && p.id !== L.pid ? `<button type="button" class="kick" data-a="kick" data-pid="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">&times;</button>` : ''}</span>`;
+  const groups = solo ? (playing.length ? `<div class="tgroup"><div class="tghead"><b>Everyone plays alone</b><span class="muted small">${playing.length}/${ROOM_MAX}</span></div><div class="tgmem">${playing.map(pchip).join('')}</div></div>` : '')
+    : s.teams.map(t => {
+      const m = playing.filter(p => p.team === t.id); if (!m.length) return '';
+      return `<div class="tgroup"><div class="tghead"><span class="tdot" style="background:${tcol(t.ci)}"></span><b>${esc(t.name)}</b><span class="muted small">${m.length}/${size}</span></div><div class="tgmem">${m.map(pchip).join('')}</div></div>`;
+    }).join('');
   setIf('#wRoster', groups + (spec.length ? `<div class="small muted" style="margin-top:6px;font-weight:800">${spec.map(p => esc(p.name)).join(', ')} is hosting (watching only)</div>` : '') || '<p class="sub">Nobody has joined yet.</p>');
-  $('#wPlay').classList.toggle('hidden', !!me.s); $('#wSwitch').classList.toggle('hidden', !!me.s);
+  $('#wPlay').classList.toggle('hidden', !!me.s); $('#wSwitch').classList.toggle('hidden', !!me.s || solo);
   $('#wHost').classList.toggle('hidden', !me.h); $('#wGuest').classList.toggle('hidden', !!me.h); $('#wRelayNote').classList.toggle('hidden', !(L.relay && me.h));
   setIf('#wGames', GKEYS.map(k => `<button type="button" class="gp ${k === L.game ? 'on' : ''}" data-a="game" data-g="${k}">${GAMES[k].icon}<span>${esc(GAMES[k].name)}</span></button>`).join(''));
   const rb = $('#wReady'); if (rb) { rb.textContent = L.ready ? 'Ready. Waiting for the host' : 'I am ready'; rb.classList.toggle('btn-soft', L.ready); rb.classList.toggle('btn-green', !L.ready); }
   setText('#wReadyInfo', `${playing.filter(p => p.r).length} of ${playing.length} ready`);
   if (me.h) {
     setIf('#wMin', pills([5, 10, 15, 20], s.minutes, 'hmin', v => v + ' min'));
+    setIf('#wTs', pills(TEAM_SIZES, s.teamSize || DEF_TEAM_SIZE, 'hts', v => v === 1 ? '1 (solo)' : String(v)));
     setIf('#wTm', pills(['sum', 'avg'], s.teamMode, 'htm', v => v === 'sum' ? 'Total' : 'Average'));
     $('#wStart').disabled = !playing.length;
-    setText('#wHostNote', !playing.length ? 'Waiting for the first player.' : B && B.teams.length < 2 ? 'Only one team so far. You can still start a practice round.' : `${B.teams.length} teams ready. Press start when everyone is in.`);
+    const nT = B ? B.teams.length : s.teams.length, uneven = !solo && s.teamMode === 'sum' && s.teams.some(t => { const n = playing.filter(p => p.team === t.id).length; return n && n !== Math.max(...s.teams.map(u => playing.filter(p => p.team === u.id).length)); });
+    setText('#wHostNote', !playing.length ? 'Waiting for the first player.' : (solo ? `${playing.length} player${playing.length === 1 ? '' : 's'} ready.` : `${nT} team${nT === 1 ? '' : 's'} ready (${playing.length} player${playing.length === 1 ? '' : 's'}).`) + (uneven ? ' Teams have different sizes: "Average" is fairer.' : '') + ' Press start when everyone is in.');
   }
 }
 function updateBoardScreen() {
@@ -4949,11 +5143,12 @@ function liveReport(force) {
 }
 setInterval(() => {
   if (!L.pid || L.closed) return;
-  if (L.playing) { const due = Date.now() - L.lastSent; if ((L.dirty && due >= 900) || due >= 6000) liveReport(); }
+  if (L.playing) { const due = Date.now() - L.lastSent, np = L.snap ? L.snap.players.length : 0, gap = clamp(np * 14, 900, 4000), idle = clamp(np * 35, 6000, 9000); if ((L.dirty && due >= gap) || due >= idle) liveReport(); }   // big rooms: phones report less often
   liveStep();
 }, 300);
 setInterval(() => { if (L.pid && !L.closed && !L.relay) lapi('ping'); }, 40000);   // keeps free hosting awake while a room is open
-setInterval(() => { if (L.pid && !L.closed && L.relay) lpost('hb', {}); }, 4000);    // relay mode: tells the host this phone is still here
+let lastHb = 0;
+setInterval(() => { const np = L.snap ? L.snap.players.length : 0; if (L.pid && !L.closed && L.relay && Date.now() - lastHb >= clamp(np * 23, 4000, 5600) - 200) { lastHb = Date.now(); lpost('hb', {}); } }, 1000);    // relay mode: tells the host this phone is still here
 
 function liveRefresh() {
   if (L.screen === 'wait') updateWait(); else if (L.screen === 'board') updateBoardScreen(); else if (L.screen === 'final') updateFinal();
@@ -5009,9 +5204,10 @@ async function liveAct(a, el) {
     case 'home': location.replace(location.pathname); break;
     case 'min': L.form.minutes = +v; renderLive(); break;
     case 'tm': L.form.teamMode = v; renderLive(); break;
+    case 'ts': L.form.teamSize = +v; renderLive(); break;
     case 'role': L.form.role = v; renderLive(); break;
     case 'create': {
-      el.disabled = true; const r = await lapi('rooms', { minutes: L.form.minutes, teamMode: L.form.teamMode }); el.disabled = false;
+      el.disabled = true; const r = await lapi('rooms', { minutes: L.form.minutes, teamMode: L.form.teamMode, teamSize: L.form.teamSize }); el.disabled = false;
       if (!r.ok) return errBox(r.error);
       L.join = { code: r.code, name: savedName(), teams: [], hostKey: r.hostKey }; L.hostKey = r.hostKey;
       if (L.form.role === 'host') { L.join.name = 'Host'; await doJoin({ spectator: true }); } else showLive('join');
@@ -5024,14 +5220,17 @@ async function liveAct(a, el) {
       if (!name) return errBox('Please type your name.');
       el.disabled = true; const r = await lapi('room?code=' + enc(code)); el.disabled = false;
       if (!r.ok) return errBox(r.error);
-      L.join.code = code; L.join.name = name; L.join.teams = r.teams; showLive('team'); break;
+      L.join.code = code; L.join.name = name; L.join.teams = r.teams; L.join.size = r.size || DEF_TEAM_SIZE;
+      if (L.join.size === 1) { await doJoin({ newTeam: name }); break; }                        // solo room: every player is their own team
+      showLive('team'); break;
     }
     case 'pick': await chooseTeam({ teamId: el.dataset.team }); break;
     case 'newteam': { const n = ($('#lvTeam').value || '').trim(); if (!n) return errBox('Please type a team name.'); await chooseTeam({ newTeam: n }); break; }
     case 'cancelswitch': showLive('wait'); break;
     case 'switch': {
       const r = await lapi('room?code=' + enc(L.code)); if (!r.ok) return;
-      L.switching = true; L.join = Object.assign({}, L.join, { code: L.code, teams: r.teams }); showLive('team'); break;
+      if ((r.size || DEF_TEAM_SIZE) === 1) return;
+      L.switching = true; L.join = Object.assign({}, L.join, { code: L.code, teams: r.teams, size: r.size || DEF_TEAM_SIZE }); showLive('team'); break;
     }
     case 'copy': {
       const url = shareUrl();
@@ -5050,6 +5249,7 @@ async function liveAct(a, el) {
     }
     case 'hmin': await hostAct('settings', { minutes: +v }); break;
     case 'htm': await hostAct('settings', { teamMode: v }); break;
+    case 'hts': await hostAct('settings', { teamSize: +v }); break;
     case 'start': el.disabled = true; Sound.ensure(); await hostAct('start'); break;
     case 'kick': await hostAct('kick', { target: el.dataset.pid }); break;
     case 'closeroom': confirmBox('Close this room?', 'Everyone is disconnected and the room code stops working.', 'Close room', async () => { L.closed = true; await lpost('host', { action: 'close' }); clearSession(); location.replace(location.pathname); }); break;
@@ -5061,10 +5261,14 @@ async function liveAct(a, el) {
     case 'rprac': prStart(); break;
   }
 }
+async function refreshTeams(msg) {                         // a team filled up while the list was open: reload the list and say so
+  const r = await lapi('room?code=' + enc(L.join.code)); if (r.ok) { L.join.teams = r.teams; L.join.size = r.size || L.join.size; showLive('team'); }
+  errBox(msg);
+}
 async function chooseTeam(extra) {
   const j = L.join;
   if (L.switching) {
-    const r = await lpost('team', extra); if (!r.ok) return errBox(r.error);
+    const r = await lpost('team', extra); if (!r.ok) return r.status === 409 && /full/.test(r.error || '') ? refreshTeams(r.error) : errBox(r.error);
     L.switching = false; L.ready = false; showLive('wait'); return;
   }
   await doJoin(extra);
@@ -5072,7 +5276,7 @@ async function chooseTeam(extra) {
 async function doJoin(extra) {
   const j = L.join;
   const r = await lapi('join', Object.assign({ code: j.code, name: j.name, hostKey: j.hostKey || undefined }, extra));
-  if (!r.ok) return errBox(r.error);
+  if (!r.ok) return r.status === 409 && /full/.test(r.error || '') ? refreshTeams(r.error) : errBox(r.error);
   L.code = j.code; L.pid = r.pid; L.token = r.token; L.name = j.name; L.hostKey = j.hostKey || ''; L.closed = false; S.live = L;
   try { localStorage.setItem(LNAME, j.name === 'Host' && extra.spectator ? savedName() : j.name); } catch (_) { }
   saveSession(); history.replaceState(null, '', location.pathname + '?room=' + L.code);
@@ -5145,6 +5349,7 @@ async function resumeSession(ses) {
   applySnap(r.snap); connect();
 }
 
+touchInit();
 boot();
 liveInit();
 gbInit();
