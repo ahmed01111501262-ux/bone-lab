@@ -654,7 +654,7 @@ body.touch .unitbtn{touch-action:none;-webkit-user-select:none;user-select:none;
             <li>Answer correctly in a row to build a <b>streak</b> and multiply your points.</li>
             <li>Each team has <b>2 hints</b> (50:50) for the whole match, but a hinted answer earns half points.</li>
             <li>Every question comes from the Chapter 1 pages. Missed questions are reviewed at the end.</li>
-            <li>When a question appears inside a game, the action slows down for 10 seconds so you can think.</li>
+            <li>When a question appears inside a game, the action slows down and every question gives you 30 seconds to think.</li>
             <li>Each game opens in a full-screen focus view with only the game, its controls and the question.</li>
           </ul>
         </div>
@@ -1875,8 +1875,8 @@ cv.addEventListener('pointerup', pup); cv.addEventListener('pointercancel', pup)
 cv.addEventListener('contextmenu', e => e.preventDefault());
 
 /* ------------------------------------------- slow motion for in-game questions */
-const Slow = { t: 0, tot: 10, scale: 0.3 };
-function slowmo(sec = 10) { Slow.t = Slow.tot = sec; }
+const Slow = { t: 0, tot: Q_SECONDS, scale: 0.3 };
+function slowmo(sec = Q_SECONDS, scale = 0.3) { Slow.t = Slow.tot = sec; Slow.scale = scale; }     // in-field questions get the same 30 seconds as a question window
 function endSlow() { Slow.t = 0; }
 function drawSlow(g) {
   if (Slow.t <= 0 || S.round !== 'running') return;
@@ -2266,9 +2266,10 @@ function chip(g, text, x, y, o = {}) {
   function announce() {
     const t = T(), q = pickQ(t, true);
     const choices = shuffle([q.o[0], ...shuffle(q.o.slice(1)).slice(0, 2)]);
-    R.q = q; R.choices = choices; R.ci = choices.indexOf(q.o[0]); R.pending = 3.2;
-    setBanner('Answer gate ahead', q.q, undefined); setStrip(choices); slowmo(10);
-    if (!document.body.classList.contains('focus')) toast('info', 'Answer gate ahead: slow motion', 'Time slows down for 10 seconds. Read the question above, then steer into the lane with the right answer.', 3200); Sound.play('gate');
+    R.q = q; R.choices = choices; R.ci = choices.indexOf(q.o[0]);
+    setBanner('Answer gate ahead', q.q, undefined); setStrip(choices); slowmo(Q_SECONDS);
+    R.pending = Math.max(1, Q_SECONDS * Slow.scale - PZ / R.speed);                       // the gate reaches the runner when the 30 seconds are over
+    if (!document.body.classList.contains('focus')) toast('info', 'Answer gate ahead: slow motion', 'Time slows down and you have 30 seconds. Read the question above, then steer into the lane with the right answer.', 3200); Sound.play('gate');
   }
   function spawnRow() {
     const ln = shuffle([0, 1, 2]), two = Math.random() < 0.3;
@@ -2305,10 +2306,10 @@ function chip(g, text, x, y, o = {}) {
     icon: '<svg viewBox="0 0 36 36" fill="none"><path d="M8 32L14 6M28 32L22 6" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/><circle cx="18" cy="24" r="5" fill="#F97316"/><path d="M12 14H24" stroke="#EA580C" stroke-width="2.5" stroke-dasharray="3 3"/></svg>',
     blurb: 'Run down a 3-lane medullary canal as an osteoblast. Jump over cortical cracks, dodge osteoclasts, grab calcium and collagen, and steer into the gate with the right answer.',
     feats: ['Real-time', 'Answer gates', 'Collagen heals you'],
-    how: 'Change lane with the arrow keys or A / D. Jump with the up arrow or Space. On a phone tap the left, middle or right part of the screen. Steer into the gate that answers the question. When a gate question appears, time slows down for 10 seconds.',
+    how: 'Change lane with the arrow keys or A / D. Jump with the up arrow or Space. On a phone tap the left, middle or right part of the screen. Steer into the gate that answers the question. When a gate question appears, time slows down and you have 30 seconds.',
     summary: 'You are an osteoblast running through the medullary canal. Calcium is worth +10, collagen heals you, and every question gate that you answer correctly is worth +50 points multiplied by your streak.',
     keys: ['<kbd>&larr; &rarr;</kbd> change lane', '<kbd>&uarr;</kbd> or <kbd>Space</kbd> jump', 'Phone: tap sides = lane, tap middle = jump'],
-    thow: 'Swipe left or right to change lane. Swipe up, tap the screen or press the round JUMP button to jump. Steer into the gate that answers the question. When a gate question appears, time slows down for 10 seconds.',
+    thow: 'Swipe left or right to change lane. Swipe up, tap the screen or press the round JUMP button to jump. Steer into the gate that answers the question. When a gate question appears, time slows down and you have 30 seconds.',
     tkeys: ['Swipe left / right = change lane', 'Swipe up, tap, or the JUMP button = jump', 'Steer into the right answer gate'],
     touch: { swipe: { left: () => lane(-1), right: () => lane(1), up: () => jump(), tap: () => jump() }, btns: { j: { side: 'r', round: true } } },
     note: 'The diaphysis is the main shaft of bone. Its centre, the medullary canal, is hollow, which decreases the weight of the bone, and it holds marrow and the passage for nutrient arteries.',
@@ -2719,7 +2720,7 @@ function chip(g, text, x, y, o = {}) {
     const q = pickQ(T(), true), m = mcq(q, 4); D.q = q; D.wave++; D.state = 'active'; D.waveWrong = 0; D.carriers = [];
     const base = Math.random() * TAU, dur = Math.max(10, 18 - D.wave * 0.55);
     m.opts.forEach((o, i) => D.carriers.push({ text: o, correct: i === m.ci, a: base + i * TAU / 4 + rand(-0.25, 0.25), t: 0, dur: dur * rand(0.92, 1.08), kind: 'carrier', seed: Math.random() * 9 }));
-    setBanner(`Wave ${D.wave} · Shoot the osteoclast carrying the correct answer`, q.q, undefined); Sound.play('gate'); slowmo(10);
+    setBanner(`Wave ${D.wave} · Shoot the osteoclast carrying the correct answer`, q.q, undefined); Sound.play('gate'); slowmo(Q_SECONDS, clamp(0.68 * dur / Q_SECONDS, 0.2, 0.6));        // the carriers reach the plate only after the 30 seconds
   }
   function fire(tx, ty) {
     if (D.cd > 0) return; const c = center();
@@ -2771,10 +2772,10 @@ function chip(g, text, x, y, o = {}) {
     icon: '<svg viewBox="0 0 36 36" fill="none"><circle cx="18" cy="18" r="11" stroke="currentColor" stroke-width="2" stroke-dasharray="3 3"/><circle cx="18" cy="18" r="5" fill="#EA580C"/><path d="M18 4V9M18 27V32M4 18H9M27 18H32" stroke="#EA580C" stroke-width="2.5" stroke-linecap="round"/></svg>',
     blurb: 'Defend the central epiphyseal growth plate. Every wave poses a question and four osteoclasts arrive, each carrying one answer. Shoot only the carrier of the right answer.',
     feats: ['Aim and shoot', 'One question per wave', 'Friendly fire costs'],
-    how: 'Move the mouse (or drag your finger) to aim and click or tap to shoot. Hold to keep firing. Keyboard: left and right arrows rotate, Space shoots. Shoot ONLY the osteoclast that carries the correct answer. Each new question slows time for 10 seconds.',
+    how: 'Move the mouse (or drag your finger) to aim and click or tap to shoot. Hold to keep firing. Keyboard: left and right arrows rotate, Space shoots. Shoot ONLY the osteoclast that carries the correct answer. Each new question slows time and gives you 30 seconds.',
     summary: 'Each wave asks a question. Four osteoclasts crawl toward the growth plate, each carrying one answer. Hit the right one for +60 points (times your streak). Shooting a wrong carrier or letting one reach the plate damages it. Loose microfractures give +8.',
     keys: ['Mouse / finger: aim and shoot', '<kbd>&larr; &rarr;</kbd> rotate, <kbd>Space</kbd> shoot', 'Hold to keep firing'],
-    thow: 'Touch and drag to aim: the cannon turns to your finger and keeps firing while you hold. AUTO keeps it firing even when you let go, NEAREST shoots the closest target. Shoot ONLY the osteoclast that carries the correct answer. Each new question slows time for 10 seconds.',
+    thow: 'Touch and drag to aim: the cannon turns to your finger and keeps firing while you hold. AUTO keeps it firing even when you let go, NEAREST shoots the closest target. Shoot ONLY the osteoclast that carries the correct answer. Each new question slows time and gives you 30 seconds.',
     tkeys: ['Drag your finger to aim', 'Hold to keep firing', 'AUTO / NEAREST buttons on the screen corners'],
     touch: { btns: { auto: { side: 'l', sm: true }, near: { side: 'r', sm: true } } },
     note: 'In growing bone the epiphysis is cartilaginous and is called the epiphyseal plate. Longitudinal growth occurs here through the manufacturing of new bone. Osteoclasts break down and absorb old bone tissue.',
